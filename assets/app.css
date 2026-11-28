@@ -179,7 +179,15 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .update-note { margin-top: 4px; color: #9db8c6; line-height: 1.4; }
 .update-link { display: inline-block; margin-top: 7px; color: #99f6e4; }
 .update-panel .btn { width: 100%; margin-top: 9px; }
-.update-panel.is-busy { opacity: .6; pointer-events: none; }
+.update-panel.is-busy .update-link { display: none; }
+.update-progress { margin-top: 9px; }
+.update-progress[hidden] { display: none; }
+.update-progress-head { display: flex; justify-content: space-between; gap: 8px; color: #9db8c6; font-size: 10px; line-height: 1.3; }
+.update-progress-head b { color: #99f6e4; flex: none; }
+.update-progress-track { height: 6px; margin-top: 5px; border-radius: 99px; background: rgba(255, 255, 255, .1); overflow: hidden; }
+.update-progress-fill { height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, #2dd4bf, #5eead4); transition: width .25s ease; }
+.update-progress.is-error .update-progress-head { color: #fda4af; }
+.update-progress.is-error .update-progress-fill { background: #fb7185; }
 .dot { width: 8px; height: 8px; border-radius: 3px; display: inline-block; }
 .dot-work { background: #2dd4bf; }
 .dot-rest { background: #64748b; }

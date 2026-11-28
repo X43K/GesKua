@@ -196,7 +196,7 @@ try {
     if (in_array($action, ['saveUser', 'deleteUser'], true) && $role !== 'admin') {
         respond(['ok' => false, 'error' => 'Solo los superadministradores pueden gestionar usuarios.'], 403);
     }
-    if ($action === 'applyUpdate' && !$canUnlockUsers) {
+    if (in_array($action, ['applyUpdate', 'updateProgress'], true) && !$canUnlockUsers) {
         respond(['ok' => false, 'error' => 'Solo los administradores pueden actualizar la aplicación.'], 403);
     }
 
@@ -283,10 +283,19 @@ try {
             respond(Update::check((string)($local['version'] ?? ''), $_SESSION));
         }
 
+        case 'updateProgress': {
+            respond(Update::progress(clean($input['job'] ?? '', 64)));
+        }
+
         case 'applyUpdate': {
             $local = Version::load(__DIR__ . '/version.xk');
+            $job = clean($input['job'] ?? '', 64);
+            // La sesión se cierra antes de descargar: así las consultas de
+            // progreso no quedan esperando a que termine la actualización.
+            Update::forget($_SESSION);
+            session_write_close();
             try {
-                respond(Update::apply((string)($local['version'] ?? '')));
+                respond(Update::apply((string)($local['version'] ?? ''), $job));
             } catch (Throwable $ex) {
                 respond(['ok' => false, 'error' => $ex->getMessage()], 502);
             }

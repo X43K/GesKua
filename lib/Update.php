@@ -15,6 +15,8 @@ final class Update
     private const TREE_URL = 'https://api.github.com/repos/X43K/GesKua/git/trees/main?recursive=1';
     private const CACHE_KEY = 'geskua_update';
     private const CACHE_TTL = 300;
+    /** Los estados de progreso se descartan solos pasados 10 minutos. */
+    private const PROGRESS_TTL = 600;
     private const MAX_FILE = 3000000;
     private const MAX_FILES = 60;
     /** Extensiones de programa o documentación; los datos quedan fuera. */
@@ -61,7 +63,7 @@ final class Update
         return is_string($body) && $body !== '' ? $body : null;
     }
 
-    /** Extrae «1.261123.4-b26 beta» de la primera línea de version.xk. */
+    /** Extrae «1.261129.0-b26» de la primera línea de version.xk. */
     private static function parseVersionLine(string $raw): string
     {
         foreach (preg_split('/\R/', $raw) ?: [] as $line) {
@@ -118,6 +120,69 @@ final class Update
         unset($session[self::CACHE_KEY]);
     }
 
+    /** Ruta del archivo de estado de un trabajo; solo acepta hexadecimal. */
+    private static function progressFile(string $job): string
+    {
+        $safe = preg_match('/^[a-f0-9]{12,64}$/i', $job) === 1 ? strtolower($job) : '';
+        return $safe === '' ? '' : sys_get_temp_dir() . '/geskua-progress-' . $safe . '.json';
+    }
+
+    /** Publica el avance que consulta el navegador mientras se instala. */
+    private static function setProgress(
+        ?string $job,
+        int $percent,
+        string $message,
+        bool $done = false,
+        bool $failed = false
+    ): void {
+        if ($job === null) {
+            return;
+        }
+        $file = self::progressFile($job);
+        if ($file === '') {
+            return;
+        }
+        $data = json_encode([
+            'percent' => max(0, min(100, $percent)),
+            'message' => $message,
+            'done' => $done,
+            'failed' => $failed,
+            'updated' => time(),
+        ], JSON_UNESCAPED_UNICODE);
+        if ($data !== false) {
+            @file_put_contents($file . '.tmp', $data);
+            @rename($file . '.tmp', $file);
+        }
+    }
+
+    /** Estado de un trabajo. Antes del primer avance devuelve ready=false. */
+    public static function progress(string $job): array
+    {
+        $file = self::progressFile($job);
+        if ($file === '') {
+            return ['ok' => false, 'error' => 'Trabajo no válido.'];
+        }
+        // Limpieza de estados abandonados por actualizaciones interrumpidas.
+        foreach (glob(sys_get_temp_dir() . '/geskua-progress-*.json') ?: [] as $old) {
+            if (is_file($old) && (int)@filemtime($old) < time() - self::PROGRESS_TTL) {
+                @unlink($old);
+            }
+        }
+        $raw = @file_get_contents($file);
+        $data = $raw === false ? null : json_decode($raw, true);
+        if (!is_array($data)) {
+            return ['ok' => true, 'ready' => false];
+        }
+        return [
+            'ok' => true,
+            'ready' => true,
+            'percent' => (int)($data['percent'] ?? 0),
+            'message' => (string)($data['message'] ?? ''),
+            'done' => (bool)($data['done'] ?? false),
+            'failed' => (bool)($data['failed'] ?? false),
+        ];
+    }
+
     /** Comprueba si GitHub publica una versión posterior a la instalada. */
     public static function check(string $localVersion, array &$session): array
     {
@@ -172,129 +237,157 @@ final class Update
     /**
      * Instala la versión publicada en GitHub. Antes de escribir nada se
      * descargan todos los archivos permitidos a un temporal; data/ y cualquier
-     * .json quedan fuera. No se eliminan archivos locales.
+     * .json quedan fuera. No se eliminan archivos locales. El parámetro $job
+     * permite al navegador seguir el avance real de cada fase.
      *
      * @return array{ok:bool,available:bool,version:string,updated:int,label?:string}
      */
-    public static function apply(string $localVersion): array
+    public static function apply(string $localVersion, ?string $job = null): array
     {
-        $remoteRaw = self::fetch(self::VERSION_URL);
-        $remote = $remoteRaw === null ? '' : self::parseVersionLine($remoteRaw);
-        if ($remote === '') {
-            throw new RuntimeException('No se pudo leer la versión publicada en GitHub.');
-        }
-        if (!self::isNewer($remote, $localVersion)) {
-            return ['ok' => true, 'available' => false, 'version' => $remote, 'updated' => 0];
-        }
+        self::setProgress($job, 3, 'Comprobando la versión publicada en GitHub…');
+        try {
+            $remoteRaw = self::fetch(self::VERSION_URL);
+            $remote = $remoteRaw === null ? '' : self::parseVersionLine($remoteRaw);
+            if ($remote === '') {
+                throw new RuntimeException('No se pudo leer la versión publicada en GitHub.');
+            }
+            if (!self::isNewer($remote, $localVersion)) {
+                self::setProgress($job, 100, 'Ya tienes la versión más reciente.', true);
+                return ['ok' => true, 'available' => false, 'version' => $remote, 'updated' => 0];
+            }
 
-        $treeRaw = self::fetch(self::TREE_URL);
-        $tree = $treeRaw === null ? null : json_decode($treeRaw, true);
-        if (!is_array($tree) || !is_array($tree['tree'] ?? null)) {
-            throw new RuntimeException('No se pudo leer el listado de archivos de GitHub.');
-        }
+            self::setProgress($job, 12, 'Leyendo el listado de archivos de GitHub…');
+            $treeRaw = self::fetch(self::TREE_URL);
+            $tree = $treeRaw === null ? null : json_decode($treeRaw, true);
+            if (!is_array($tree) || !is_array($tree['tree'] ?? null)) {
+                throw new RuntimeException('No se pudo leer el listado de archivos de GitHub.');
+            }
 
-        $paths = [];
-        foreach ($tree['tree'] as $entry) {
-            if (is_array($entry) && ($entry['type'] ?? '') === 'blob' && is_string($entry['path'] ?? null)) {
-                $paths[] = (string)$entry['path'];
-            }
-        }
-        // El repositorio puede contener la raíz del proyecto o el prefijo
-        // app/geskua/ de un zip subido sin descomprimir en la raíz.
-        $prefix = in_array('app/geskua/version.xk', $paths, true) ? 'app/geskua/' : '';
-
-        $files = [];
-        foreach ($paths as $path) {
-            if ($prefix !== '' && strpos($path, $prefix) !== 0) {
-                continue;
-            }
-            $relative = $prefix === '' ? $path : substr($path, strlen($prefix));
-            if ($relative === '' || $relative[0] === '.' || str_contains($relative, '..')
-                || preg_match('/[^A-Za-z0-9._\-\/]/', $relative)
-            ) {
-                continue;
-            }
-            $lower = strtolower($relative);
-            if (str_starts_with($lower, 'data/') || str_contains($lower, '/data/')
-                || str_ends_with($lower, '.json')
-            ) {
-                continue;
-            }
-            $extension = strtolower((string)pathinfo($relative, PATHINFO_EXTENSION));
-            if (!in_array($relative, ['LICENSE'], true) && !in_array($extension, self::ALLOWED_EXT, true)) {
-                continue;
-            }
-            $size = 0;
+            $paths = [];
             foreach ($tree['tree'] as $entry) {
-                if (is_array($entry) && ($entry['path'] ?? '') === $path) {
-                    $size = (int)($entry['size'] ?? 0);
+                if (is_array($entry) && ($entry['type'] ?? '') === 'blob' && is_string($entry['path'] ?? null)) {
+                    $paths[] = (string)$entry['path'];
+                }
+            }
+            // El repositorio puede contener la raíz del proyecto o el prefijo
+            // app/geskua/ de un zip subido sin descomprimir en la raíz.
+            $prefix = in_array('app/geskua/version.xk', $paths, true) ? 'app/geskua/' : '';
+
+            $files = [];
+            foreach ($paths as $path) {
+                if ($prefix !== '' && strpos($path, $prefix) !== 0) {
+                    continue;
+                }
+                $relative = $prefix === '' ? $path : substr($path, strlen($prefix));
+                if ($relative === '' || $relative[0] === '.' || str_contains($relative, '..')
+                    || preg_match('/[^A-Za-z0-9._\-\/]/', $relative)
+                ) {
+                    continue;
+                }
+                $lower = strtolower($relative);
+                if (str_starts_with($lower, 'data/') || str_contains($lower, '/data/')
+                    || str_ends_with($lower, '.json')
+                ) {
+                    continue;
+                }
+                $extension = strtolower((string)pathinfo($relative, PATHINFO_EXTENSION));
+                if (!in_array($relative, ['LICENSE'], true) && !in_array($extension, self::ALLOWED_EXT, true)) {
+                    continue;
+                }
+                $size = 0;
+                foreach ($tree['tree'] as $entry) {
+                    if (is_array($entry) && ($entry['path'] ?? '') === $path) {
+                        $size = (int)($entry['size'] ?? 0);
+                        break;
+                    }
+                }
+                if ($size > self::MAX_FILE) {
+                    continue;
+                }
+                $files[$relative] = $path;
+                if (count($files) >= self::MAX_FILES) {
                     break;
                 }
             }
-            if ($size > self::MAX_FILE) {
-                continue;
-            }
-            $files[$relative] = $path;
-            if (count($files) >= self::MAX_FILES) {
-                break;
-            }
-        }
-        if (!isset($files['version.xk'])) {
-            throw new RuntimeException('La actualización de GitHub no incluye version.xk.');
-        }
-
-        $tmp = sys_get_temp_dir() . '/geskua-update-' . bin2hex(random_bytes(6));
-        if (!@mkdir($tmp, 0700)) {
-            throw new RuntimeException('No se pudo crear el directorio temporal de actualización.');
-        }
-        try {
-            $downloads = [];
-            foreach ($files as $relative => $path) {
-                $segments = explode('/', $path);
-                $url = 'https://raw.githubusercontent.com/X43K/GesKua/main/'
-                    . implode('/', array_map('rawurlencode', $segments));
-                $body = self::fetch($url);
-                if ($body === null || $body === '' || strlen($body) > self::MAX_FILE) {
-                    throw new RuntimeException('No se pudo descargar ' . $relative . '.');
-                }
-                $local = $tmp . '/' . sha1($relative);
-                if (@file_put_contents($local, $body) === false) {
-                    throw new RuntimeException('No se pudo preparar ' . $relative . '.');
-                }
-                $downloads[$relative] = $local;
+            if (!isset($files['version.xk'])) {
+                throw new RuntimeException('La actualización de GitHub no incluye version.xk.');
             }
 
-            $base = realpath(dirname(__DIR__));
-            if ($base === false) {
-                throw new RuntimeException('No se pudo localizar la instalación.');
+            self::setProgress($job, 20, 'Preparando la descarga…');
+            $tmp = sys_get_temp_dir() . '/geskua-update-' . bin2hex(random_bytes(6));
+            if (!@mkdir($tmp, 0700)) {
+                throw new RuntimeException('No se pudo crear el directorio temporal de actualización.');
             }
-            foreach ($downloads as $relative => $local) {
-                $target = $base . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
-                $dir = dirname($target);
-                if (!is_dir($dir) && !@mkdir($dir, 0775, true)) {
-                    throw new RuntimeException('No se pudo crear el directorio de ' . $relative . '.');
+            try {
+                $downloads = [];
+                $total = count($files);
+                $done = 0;
+                foreach ($files as $relative => $path) {
+                    $done++;
+                    self::setProgress(
+                        $job,
+                        20 + (int)round(55 * $done / $total),
+                        'Descargando ' . basename($relative) . " ($done/$total)…"
+                    );
+                    $segments = explode('/', $path);
+                    $url = 'https://raw.githubusercontent.com/X43K/GesKua/main/'
+                        . implode('/', array_map('rawurlencode', $segments));
+                    $body = self::fetch($url);
+                    if ($body === null || $body === '' || strlen($body) > self::MAX_FILE) {
+                        throw new RuntimeException('No se pudo descargar ' . $relative . '.');
+                    }
+                    $local = $tmp . '/' . sha1($relative);
+                    if (@file_put_contents($local, $body) === false) {
+                        throw new RuntimeException('No se pudo preparar ' . $relative . '.');
+                    }
+                    $downloads[$relative] = $local;
                 }
-                $realDir = realpath($dir);
-                if ($realDir === false || strpos($realDir . DIRECTORY_SEPARATOR, $base . DIRECTORY_SEPARATOR) !== 0) {
-                    throw new RuntimeException('Ruta de actualización no válida: ' . $relative . '.');
-                }
-                $pending = $target . '.upd-' . getmypid();
-                if (@file_put_contents($pending, file_get_contents($local)) === false || !@rename($pending, $target)) {
-                    throw new RuntimeException('No se pudo instalar ' . $relative . '.');
-                }
-            }
-        } finally {
-            self::removeTree($tmp);
-        }
 
-        self::forget($_SESSION);
-        return [
-            'ok' => true,
-            'available' => true,
-            'version' => $remote,
-            'label' => self::label($remote),
-            'updated' => count($downloads),
-        ];
+                $base = realpath(dirname(__DIR__));
+                if ($base === false) {
+                    throw new RuntimeException('No se pudo localizar la instalación.');
+                }
+                self::setProgress($job, 75, 'Instalando los archivos descargados…');
+                $total = count($downloads);
+                $done = 0;
+                foreach ($downloads as $relative => $local) {
+                    $done++;
+                    self::setProgress(
+                        $job,
+                        75 + (int)round(23 * $done / $total),
+                        'Instalando ' . basename($relative) . " ($done/$total)…"
+                    );
+                    $target = $base . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
+                    $dir = dirname($target);
+                    if (!is_dir($dir) && !@mkdir($dir, 0775, true)) {
+                        throw new RuntimeException('No se pudo crear el directorio de ' . $relative . '.');
+                    }
+                    $realDir = realpath($dir);
+                    if ($realDir === false || strpos($realDir . DIRECTORY_SEPARATOR, $base . DIRECTORY_SEPARATOR) !== 0) {
+                        throw new RuntimeException('Ruta de actualización no válida: ' . $relative . '.');
+                    }
+                    $pending = $target . '.upd-' . getmypid();
+                    if (@file_put_contents($pending, file_get_contents($local)) === false || !@rename($pending, $target)) {
+                        throw new RuntimeException('No se pudo instalar ' . $relative . '.');
+                    }
+                }
+            } finally {
+                self::removeTree($tmp);
+            }
+
+            self::forget($_SESSION);
+            self::setProgress($job, 100, 'Actualización completada.', true);
+            return [
+                'ok' => true,
+                'available' => true,
+                'version' => $remote,
+                'label' => self::label($remote),
+                'updated' => count($downloads),
+            ];
+        } catch (Throwable $ex) {
+            self::setProgress($job, 0, $ex->getMessage(), true, true);
+            throw $ex;
+        }
     }
 
     private static function removeTree(string $dir): void

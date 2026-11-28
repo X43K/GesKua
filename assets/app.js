@@ -886,6 +886,45 @@
 
     /* El aviso de actualización se muestra a todos; el botón solo existe para
        administradores, porque así se genera en index.php. */
+
+    /** Identificador del trabajo para consultar el avance del servidor. */
+    function updateJob() {
+        const raw = (window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`)
+            .replace(/[^a-f0-9]/gi, '').toLowerCase();
+        return (raw + '0'.repeat(12)).slice(0, 32);
+    }
+
+    function paintUpdateProgress(percent, message, error = false) {
+        const box = $('#update-progress');
+        if (!box) return;
+        box.hidden = false;
+        box.classList.toggle('is-error', !!error);
+        const value = Math.max(0, Math.min(100, Number(percent) || 0));
+        const fill = $('#update-progress-fill');
+        if (fill) fill.style.width = `${value}%`;
+        const label = $('#update-progress-pct');
+        if (label) label.textContent = `${value}%`;
+        const text = $('#update-progress-text');
+        if (text && message) text.textContent = message;
+    }
+
+    async function watchUpdateProgress(job, state) {
+        // El servidor publica el avance real en cada fase: comprobación,
+        // listado, descarga de cada archivo e instalación de cada archivo.
+        for (let i = 0; i < 240 && !state.stop; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 450));
+            if (state.stop) return;
+            try {
+                const p = await G.api('updateProgress', { job });
+                if (!p.ready) continue;
+                paintUpdateProgress(p.percent, p.failed ? `Error: ${p.message}` : p.message, !!p.failed);
+                if (p.done) { state.stop = true; return; }
+            } catch {
+                // Un sondeo fallido no debe interrumpir la actualización.
+            }
+        }
+    }
+
     function bindUpdatePanel() {
         const button = $('#update-apply');
         if (!button) return;
@@ -897,22 +936,32 @@
                 { confirm: 'Actualizar' }
             );
             if (!accepted) return;
+            const job = updateJob();
+            const state = { stop: false };
             panel?.classList.add('is-busy');
             button.disabled = true;
+            button.textContent = 'Actualizando…';
+            paintUpdateProgress(2, 'Preparando la actualización…');
+            const watcher = watchUpdateProgress(job, state);
             try {
-                const res = await G.api('applyUpdate');
+                const res = await G.api('applyUpdate', { job });
+                await watcher;
                 if (!res.available && !res.updated) {
                     G.toast('Ya tienes la versión más reciente.');
                     if (panel) panel.hidden = true;
                     return;
                 }
+                paintUpdateProgress(100, 'Actualización completada. Recargando…');
                 G.toast(`Actualizado a ${res.label || res.version}`, 'ok');
-                setTimeout(() => location.reload(), 900);
+                setTimeout(() => location.reload(), 1100);
             } catch (err) {
+                state.stop = true;
+                paintUpdateProgress(0, err.message || 'No se pudo actualizar.', true);
                 G.toast(err.message || 'No se pudo actualizar.', 'bad');
             } finally {
                 panel?.classList.remove('is-busy');
                 button.disabled = false;
+                button.textContent = 'Actualizar';
             }
         });
     }

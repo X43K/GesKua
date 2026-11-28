@@ -136,6 +136,10 @@ $userJson = json_encode($currentUser, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JS
                 <div class="update-head"><svg><use href="#i-download"/></svg><b>Actualización disponible</b></div>
                 <p class="update-version" id="update-version"></p>
                 <p class="update-note">Publicada en GitHub. No se modificarán tus datos.</p>
+                <div class="update-progress" id="update-progress" hidden>
+                    <div class="update-progress-head"><span id="update-progress-text">Preparando…</span><b id="update-progress-pct">0%</b></div>
+                    <div class="update-progress-track"><div class="update-progress-fill" id="update-progress-fill"></div></div>
+                </div>
                 <a class="update-link" id="update-link" href="https://github.com/X43K/GesKua" target="_blank" rel="noopener">Ver en GitHub</a>
                 <?php if ($canUnlockUsers): ?>
                 <button type="button" class="btn btn-primary btn-sm" id="update-apply">Actualizar</button>

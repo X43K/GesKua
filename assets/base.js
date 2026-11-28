@@ -972,7 +972,7 @@
         // El colaborador viaja con el mes que está consultando: así el servidor
         // bloquea ese mes aunque la preferencia guardada todavía no se haya
         // actualizado tras cambiar de mes.
-        const noMonth = ['login', 'session', 'logout', 'changeCredentials', 'bootstrap', 'setCurrentMonth', 'checkUpdate', 'applyUpdate'];
+        const noMonth = ['login', 'session', 'logout', 'changeCredentials', 'bootstrap', 'setCurrentMonth', 'checkUpdate', 'applyUpdate', 'updateProgress'];
         const body = G.isColaborador && S.month && !noMonth.includes(action)
             ? { month: S.month, ...payload }
             : payload;

@@ -84,6 +84,15 @@
     };
     const STATUS_ALIASES = { V: 'VA', B: 'BA', A: 'AP', P: 'PI', R: 'HR' };
     const STATUS_ABSENCE = ['VA', 'BA', 'AP', 'PI', 'PC', 'PF', 'HS', 'HR'];
+    const GROUP_CODES = ['1', '2', '3', '4'];
+    const normaliseGroup = (value) => {
+        const text = String(value ?? '').trim();
+        return GROUP_CODES.includes(text) ? text : '';
+    };
+    const normaliseGroups = (value) => {
+        const list = Array.isArray(value) ? value : String(value ?? '').split(/[|,;]/);
+        return GROUP_CODES.filter((group) => list.some((item) => normaliseGroup(item) === group));
+    };
     const absenceTotal = (status) => STATUS_ABSENCE.reduce((sum, key) => sum + (Number(status?.[key]) || 0), 0);
     const normaliseStatusValue = (value) => {
         const text = String(value ?? '').toUpperCase();
@@ -109,6 +118,15 @@
         for (const key of ['drivers', 'vehicles', 'shifts']) {
             for (const entity of db[key] || []) normaliseLifecycle(entity);
         }
+        for (const driver of db.drivers || []) {
+            driver.primaryGroup = normaliseGroup(driver.primaryGroup);
+            driver.secondaryGroups = normaliseGroups(driver.secondaryGroups);
+        }
+        for (const line of db.lines || []) {
+            line.primaryGroup = normaliseGroup(line.primaryGroup);
+            line.secondaryGroups = normaliseGroups(line.secondaryGroups);
+        }
+        syncPartnerPrimaryGroups(db);
         for (const a of db.absences || []) {
             a.type = normaliseStatusValue(a.type);
             if (!STATUS_ABSENCE.includes(a.type)) a.type = 'VA';
@@ -308,12 +326,70 @@
         }
         return false;
     };
+    const monthIsDraft = (month) => !!(G.S.db?.settings?.draftMonths || {})[month];
     const archivedDriversForMonth = (month) => (G.S.db.drivers || []).filter(
         (d) => d.deepInactive && hasAssignmentsInMonth(d.id, month)
     );
-    const driverGroupLabel = (driver) => {
-        const group = String(driver?.group || '');
-        return group === 'A' ? 'A · Mañana' : group === 'B' ? 'B · Tarde' : 'Sin grupo';
+    const driverTurnLabel = (driver) => {
+        const turn = String(driver?.turn || '');
+        return turn === 'A' ? 'Turno A' : turn === 'B' ? 'Turno B' : 'Sin turno';
+    };
+    const groupLabel = (group) => {
+        const code = normaliseGroup(group);
+        return code ? `Grupo ${code}` : 'Sin grupo';
+    };
+    const groupOptions = (selected, blankLabel = 'Sin grupo principal') => {
+        const current = normaliseGroup(selected);
+        return `<option value="" ${current === '' ? 'selected' : ''}>${h(blankLabel)}</option>`
+            + GROUP_CODES.map((code) => `<option value="${code}" ${current === code ? 'selected' : ''}>Grupo ${code}</option>`).join('');
+    };
+    const groupCheckboxes = (name, selected) => {
+        const values = normaliseGroups(selected);
+        return GROUP_CODES.map((code) => `<label class="auth-fuel"><input type="checkbox" name="${h(name)}" value="${code}" ${values.includes(code) ? 'checked' : ''}> Grupo ${code}</label>`).join('');
+    };
+    const groupsLabel = (entity) => {
+        if (!entity) return 'Sin grupo';
+        const primary = normaliseGroup(entity.primaryGroup);
+        const secondary = normaliseGroups(entity.secondaryGroups);
+        if (!primary && !secondary.length) return 'Sin grupo';
+        const parts = [];
+        if (primary) parts.push(`Principal ${primary}`);
+        if (secondary.length) parts.push(`Secundarios ${secondary.join(', ')}`);
+        return parts.join(' · ');
+    };
+    const groupsAllow = (driver, line) => {
+        const linePrimary = normaliseGroup(line?.primaryGroup);
+        const lineSecondary = normaliseGroups(line?.secondaryGroups);
+        if (!linePrimary && !lineSecondary.length) return true;
+        const driverGroups = normaliseGroups([normaliseGroup(driver?.primaryGroup), ...normaliseGroups(driver?.secondaryGroups)]);
+        const lineGroups = normaliseGroups([linePrimary, ...lineSecondary]);
+        return driverGroups.some((group) => lineGroups.includes(group));
+    };
+    const syncPartnerPrimaryGroups = (db) => {
+        const byId = new Map();
+        for (const driver of db.drivers || []) {
+            const id = String(driver.id ?? '');
+            if (!id) continue;
+            byId.set(id, {
+                driver,
+                partner: String(driver.partnerId ?? ''),
+                group: normaliseGroup(driver.primaryGroup),
+            });
+        }
+        const done = new Set();
+        for (const [id, info] of byId) {
+            const partner = info.partner;
+            if (!partner || !byId.has(partner) || byId.get(partner).partner !== id
+                || done.has(id) || done.has(partner)) continue;
+            const other = byId.get(partner);
+            const group = info.group || other.group;
+            if (group) {
+                info.driver.primaryGroup = group;
+                other.driver.primaryGroup = group;
+            }
+            done.add(id);
+            done.add(partner);
+        }
     };
     const driverPartner = (driver) => (driver?.partnerId ? driverById(driver.partnerId) : null);
     const driverPartnerLabel = (driver) => {
@@ -418,6 +494,9 @@
         const key = `${driverId}|${date}`;
         const month = date.slice(0, 7);
         const line = lineFor(shiftLineFor(shift, kind));
+        if (!groupsAllow(driver, line)) {
+            return { ok: false, vehicle: '', reason: 'El conductor no pertenece a ninguno de los grupos de esta línea', reassigned: false };
+        }
         const desired = shiftVehicleFor(shift, kind);
         const desiredVehicle = activeVehicleById(desired);
         const slots = usedVehicleSlots(date, key);
@@ -589,7 +668,9 @@
         vehicleSubtype, vehicleTypeLabel, vehicleSizeMeters, vehicleFuels, vehicleSizes,
         driverVehicleAuthLabel, driverCanDriveVehicle, lineAllowsVehicle, lineRestrictionLabel,
         isRosterDriver, rosterDrivers, isVisibleEntity, visibleDrivers, visibleVehicles, visibleShifts,
-        hasAssignmentsInMonth, monthHasAssignments, archivedDriversForMonth, driverGroupLabel, driverPartner, driverPartnerLabel,
+        hasAssignmentsInMonth, monthHasAssignments, monthIsDraft, archivedDriversForMonth, driverTurnLabel, driverPartner, driverPartnerLabel,
+        GROUP_CODES, normaliseGroup, normaliseGroups, groupLabel, groupOptions, groupCheckboxes, groupsLabel, groupsAllow,
+        syncPartnerPrimaryGroups,
         vehicleById, activeVehicleById, shiftVehicleFor, shiftLineFor, vehicleAssignmentFor, checkAssignment, effectiveVehicleFor,
         absenceFor, maxConsecutive, exceptionDays, exceptionRestMin, minRestMin,
         reducedRestMinMin, maxReducedRests, weeklyRestMin, restMinutesBetween,
@@ -891,7 +972,7 @@
         // El colaborador viaja con el mes que está consultando: así el servidor
         // bloquea ese mes aunque la preferencia guardada todavía no se haya
         // actualizado tras cambiar de mes.
-        const noMonth = ['login', 'session', 'logout', 'changeCredentials', 'bootstrap', 'setCurrentMonth'];
+        const noMonth = ['login', 'session', 'logout', 'changeCredentials', 'bootstrap', 'setCurrentMonth', 'checkUpdate', 'applyUpdate'];
         const body = G.isColaborador && S.month && !noMonth.includes(action)
             ? { month: S.month, ...payload }
             : payload;

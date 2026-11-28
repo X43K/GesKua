@@ -279,9 +279,9 @@
                     <div class="rule-note rule-note-exception" style="margin-top:8px">
                         <b>${exceptionOn ? `Excepción: ${extra} días consecutivos solo con ${excHours} h de descanso propio` : 'Excepción desactivada'}</b>
                         <p>${exceptionOn
-                            ? `Se pueden forzar ${extra} días seguidos únicamente si ese bloque tiene, antes o después, ${excHours} h de descanso continuo que no se reutilizan para otro bloque. El mismo descanso no vale para dos grupos: hace falta un descanso propio distinto para cada bloque. La autoasignación y la asignación manual aplican esta excepción automáticamente.`
+                            ? `Se pueden forzar ${extra} días seguidos únicamente si ese bloque tiene, antes o después, ${excHours} h de descanso continuo que no se reutilizan para otro bloque. El mismo descanso no vale para dos bloques: hace falta un descanso propio distinto para cada uno. La autoasignación y la asignación manual aplican esta excepción automáticamente.`
                             : 'La excepción está desactivada: para volver a activarla, indique un número de días mayor que el máximo general.'}</p>
-                        ${exceptionOn ? `<p>Las ${excHours} h pueden repartirse en medias jornadas: por ejemplo, si se trabaja el viernes por la mañana, al descansar desde la tarde del viernes, todo el sábado y la mañana del domingo se suman ${excHours} h y se puede volver al trabajo el domingo por la tarde.</p>` : ''}
+                        ${exceptionOn ? `<p>Las ${excHours} h pueden repartirse en medias jornadas: por ejemplo, si se trabaja el viernes, al descansar desde el final de esa jornada, todo el sábado y hasta el inicio de la jornada del domingo se suman ${excHours} h y se puede volver al trabajo el domingo.</p>` : ''}
                     </div>
                     <div class="rule-note rule-note-exception" style="margin-top:8px">
                         <b>${maxReduced > 0 ? `Descansos reducidos: hasta ${maxReduced} entre descansos semanales` : 'Descansos reducidos desactivados'}</b>

@@ -16,6 +16,8 @@ final class Store
     /** Días que un elemento puede permanecer inactivo antes de archivarse. */
     public const INACTIVE_DAYS = 40;
     private const CSV_KEYS = ['drivers' => 'id', 'vehicles' => 'id', 'shifts' => 'code'];
+    /** Grupos 1–4, independientes del turno A/B. */
+    public const GROUP_CODES = ['1', '2', '3', '4'];
 
     private string $seedFile;
     private string $dbFile;
@@ -68,6 +70,54 @@ final class Store
     {
         $value = strtoupper(trim($value));
         return self::LEGACY_STATUS[$value] ?? $value;
+    }
+
+    /** Grupo principal válido (1–4) o cadena vacía. */
+    public static function normaliseGroup(mixed $value): string
+    {
+        $group = trim((string)$value);
+        return in_array($group, self::GROUP_CODES, true) ? $group : '';
+    }
+
+    /** Lista de grupos válidos, sin duplicados y ordenada. */
+    public static function normaliseGroups(mixed $value): array
+    {
+        $items = is_array($value) ? $value : (preg_split('/[|,;]/', (string)$value) ?: []);
+        $groups = [];
+        foreach ($items as $item) {
+            $group = self::normaliseGroup($item);
+            if ($group !== '' && !in_array($group, $groups, true)) {
+                $groups[] = $group;
+            }
+        }
+        sort($groups, SORT_STRING);
+        return array_values(array_intersect(self::GROUP_CODES, $groups));
+    }
+
+    /**
+     * Un conductor puede trabajar una línea si cualquiera de sus grupos
+     * (principal o secundarios) coincide con cualquiera de los de la línea.
+     * Una línea sin grupos no restringe; un conductor sin grupos no entra en
+     * las líneas que sí los tienen.
+     */
+    public static function groupsAllow(array $driver, array $line, bool $primaryOnly = false): bool
+    {
+        $linePrimary = self::normaliseGroup($line['primaryGroup'] ?? '');
+        $lineSecondary = self::normaliseGroups($line['secondaryGroups'] ?? []);
+        if ($linePrimary === '' && !$lineSecondary) {
+            return true;
+        }
+        if ($primaryOnly) {
+            // La autoasignación solo compara principales: los secundarios nunca
+            // se usan para colocar a nadie automáticamente.
+            return $linePrimary !== '' && self::normaliseGroup($driver['primaryGroup'] ?? '') === $linePrimary;
+        }
+        $driverGroups = self::normaliseGroups(array_merge(
+            [self::normaliseGroup($driver['primaryGroup'] ?? '')],
+            self::normaliseGroups($driver['secondaryGroups'] ?? [])
+        ));
+        $lineGroups = self::normaliseGroups(array_merge([$linePrimary], $lineSecondary));
+        return (bool)array_intersect($driverGroups, $lineGroups);
     }
 
     /** Toda jornada computable: turno numérico o jornada sin turno (X). */
@@ -427,6 +477,8 @@ final class Store
         }
 
         if ($kind === 'drivers') {
+            // Si el Excel cambia el grupo de uno de la pareja, el compañero lo sigue.
+            self::syncPartnerPrimaryGroups($db, (string)($entity['id'] ?? ''));
             self::restorePendingPairings($db, $today);
         }
         if ($kind === 'shifts') {
@@ -456,7 +508,7 @@ final class Store
             }
         }
         $role = $has('role') ? self::csvText($row['role'], 40) : (string)($existing['role'] ?? 'Conductor');
-        $group = $has('group') ? strtoupper(self::csvText($row['group'], 2)) : (string)($existing['group'] ?? '');
+        $turn = $has('turn') ? strtoupper(self::csvText($row['turn'], 2)) : (string)($existing['turn'] ?? '');
         $active = $has('active') ? self::csvBool($row['active'], true) : (bool)($existing['active'] ?? true);
         return [
             'id' => $id,
@@ -472,7 +524,9 @@ final class Store
             'authorizedFuels' => $fuels,
             'maxVehicleSize' => $has('maxVehicleSize') ? max(0, min(100, (int)$row['maxVehicleSize'])) : (int)($existing['maxVehicleSize'] ?? 0),
             'allowsArticulated' => $has('allowsArticulated') ? self::csvBool($row['allowsArticulated']) : (bool)($existing['allowsArticulated'] ?? false),
-            'group' => in_array($group, ['A', 'B'], true) ? $group : '',
+            'turn' => in_array($turn, ['A', 'B'], true) ? $turn : '',
+            'primaryGroup' => self::normaliseGroup($has('primaryGroup') ? $row['primaryGroup'] : ($existing['primaryGroup'] ?? '')),
+            'secondaryGroups' => self::normaliseGroups($has('secondaryGroups') ? $row['secondaryGroups'] : ($existing['secondaryGroups'] ?? [])),
             'partnerId' => (string)($existing['partnerId'] ?? ''),
             'partnerPendingId' => (string)($existing['partnerPendingId'] ?? ''),
             'partnerBrokenAt' => (string)($existing['partnerBrokenAt'] ?? ''),
@@ -674,6 +728,15 @@ final class Store
         $db['settings']['minRest'] = max(0, min(24, (int)($db['settings']['minRest'] ?? 12)));
         $db['settings']['reducedRestMin'] = max(1, min(24, (int)($db['settings']['reducedRestMin'] ?? 9)));
         $db['settings']['maxReducedRests'] = max(0, min(14, (int)($db['settings']['maxReducedRests'] ?? 3)));
+        // Meses preparados por un colaborador y aún no cerrados: siguen siendo
+        // editables aunque ya tengan turnos asignados.
+        $drafts = [];
+        foreach ((array)($db['settings']['draftMonths'] ?? []) as $month => $flag) {
+            if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', (string)$month) && !empty($flag)) {
+                $drafts[(string)$month] = true;
+            }
+        }
+        $db['settings']['draftMonths'] = $drafts;
         $freeDays = [];
         foreach ((array)($db['settings']['freeDaysByMonth'] ?? []) as $month => $value) {
             if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', (string)$month)) {
@@ -715,8 +778,13 @@ final class Store
             $driver['authorizedFuels'] = $fuels;
             $driver['maxVehicleSize'] = max(0, min(100, (int)($driver['maxVehicleSize'] ?? 0)));
             $driver['allowsArticulated'] = !empty($driver['allowsArticulated']);
-            $group = strtoupper(trim((string)($driver['group'] ?? '')));
-            $driver['group'] = in_array($group, ['A', 'B'], true) ? $group : '';
+            // El campo histórico se traslada una sola vez y no se conserva.
+            $legacyTurn = $driver['group'] ?? null;
+            unset($driver['group']);
+            $turn = strtoupper(trim((string)($driver['turn'] ?? $legacyTurn ?? '')));
+            $driver['turn'] = in_array($turn, ['A', 'B'], true) ? $turn : '';
+            $driver['primaryGroup'] = self::normaliseGroup($driver['primaryGroup'] ?? '');
+            $driver['secondaryGroups'] = self::normaliseGroups($driver['secondaryGroups'] ?? []);
             $partner = trim((string)($driver['partnerId'] ?? ''));
             $driver['partnerId'] = ($partner !== '' && $partner !== (string)($driver['id'] ?? '')) ? $partner : '';
             $pending = trim((string)($driver['partnerPendingId'] ?? ''));
@@ -756,6 +824,8 @@ final class Store
             $line['sizeMode'] = in_array($sizeMode, ['all', 'only', 'max'], true) ? $sizeMode : 'all';
             $line['sizeValues'] = array_values(array_unique(array_map('intval', (array)($line['sizeValues'] ?? []))));
             $line['maxSize'] = max(0, min(100, (int)($line['maxSize'] ?? 0)));
+            $line['primaryGroup'] = self::normaliseGroup($line['primaryGroup'] ?? '');
+            $line['secondaryGroups'] = self::normaliseGroups($line['secondaryGroups'] ?? []);
         }
         unset($line);
         // Las necesidades nunca se guardan a mano: se derivan del catálogo de turnos.
@@ -764,7 +834,7 @@ final class Store
 
     /**
      * Rompe la pareja de quien apuntaba a un conductor dado de baja, pero deja
-     * intacto su grupo A/B y recuerda la pareja para restaurarla si reaparece.
+     * intacto su turno A/B y recuerda la pareja para restaurarla si reaparece.
      */
     public static function breakPairingsFor(array &$db, string $partnerId, string $today): void
     {
@@ -809,11 +879,11 @@ final class Store
             $driver['partnerId'] = $pending;
             $driver['partnerPendingId'] = '';
             $driver['partnerBrokenAt'] = '';
-            $group = strtoupper(trim((string)($driver['group'] ?? '')));
-            if (in_array($group, ['A', 'B'], true)) {
+            $turn = strtoupper(trim((string)($driver['turn'] ?? '')));
+            if (in_array($turn, ['A', 'B'], true)) {
                 foreach ($db['drivers'] as &$companion) {
                     if ((string)($companion['id'] ?? '') === $pending) {
-                        $companion['group'] = $group === 'A' ? 'B' : 'A';
+                        $companion['turn'] = $turn === 'A' ? 'B' : 'A';
                         $companion['partnerId'] = (string)($driver['id'] ?? '');
                         $companion['partnerPendingId'] = '';
                         $companion['partnerBrokenAt'] = '';
@@ -825,6 +895,60 @@ final class Store
         }
         unset($driver);
         self::normalisePairings($db);
+    }
+
+    /**
+     * El grupo principal es vinculante dentro de una pareja fija: mientras dos
+     * conductores sigan siendo compañeros, ambos deben estar en el mismo grupo.
+     * Si se guarda uno de ellos, su grupo manda; al cargar datos antiguos se
+     * conserva el grupo que ya tuviera cualquiera de los dos.
+     */
+    public static function syncPartnerPrimaryGroups(array &$db, string $changedId = ''): void
+    {
+        if (!isset($db['drivers']) || !is_array($db['drivers'])) {
+            return;
+        }
+        $byId = [];
+        foreach ($db['drivers'] as $idx => $driver) {
+            $id = (string)($driver['id'] ?? '');
+            if ($id === '') {
+                continue;
+            }
+            $byId[$id] = [
+                'idx' => $idx,
+                'partner' => trim((string)($driver['partnerId'] ?? '')),
+                'group' => self::normaliseGroup($driver['primaryGroup'] ?? ''),
+            ];
+        }
+        $resolved = [];
+        $seen = [];
+        foreach ($byId as $id => $info) {
+            $partner = $info['partner'];
+            if ($partner === '' || !isset($byId[$partner])
+                || (string)($byId[$partner]['partner'] ?? '') !== (string)$id) {
+                continue;
+            }
+            if (isset($seen[$id]) || isset($seen[$partner])) {
+                continue;
+            }
+            $seen[$id] = $seen[$partner] = true;
+            $own = $info['group'];
+            $other = $byId[$partner]['group'];
+            if ($changedId === (string)$id && $own !== '') {
+                $group = $own;
+            } elseif ($changedId === (string)$partner && $other !== '') {
+                $group = $other;
+            } elseif ($own !== '') {
+                $group = $own;
+            } else {
+                $group = $other;
+            }
+            $resolved[$id] = $group;
+            $resolved[$partner] = $group;
+        }
+        foreach ($resolved as $id => $group) {
+            $db['drivers'][$byId[$id]['idx']]['primaryGroup'] = $group;
+        }
     }
 
     /** Conserva solo parejas mutuas y con ambos conductores presentes. */
@@ -853,22 +977,22 @@ final class Store
                 $links[$id] = '';
             }
         }
-        $groups = [];
+        $turns = [];
         foreach ($db['drivers'] ?? [] as $driver) {
             $id = (string)($driver['id'] ?? '');
-            $group = strtoupper(trim((string)($driver['group'] ?? '')));
-            $groups[$id] = in_array($group, ['A', 'B'], true) ? $group : '';
+            $turn = strtoupper(trim((string)($driver['turn'] ?? '')));
+            $turns[$id] = in_array($turn, ['A', 'B'], true) ? $turn : '';
         }
         foreach ($links as $id => $partner) {
             if ($partner === '' || strcmp((string)$id, (string)$partner) >= 0) {
                 continue;
             }
-            $groupA = $groups[(string)$id] ?? '';
-            $groupB = $groups[(string)$partner] ?? '';
-            if ($groupA !== '' && $groupB !== ($groupA === 'A' ? 'B' : 'A')) {
-                $groups[(string)$partner] = $groupA === 'A' ? 'B' : 'A';
-            } elseif ($groupB !== '' && $groupA !== ($groupB === 'A' ? 'B' : 'A')) {
-                $groups[(string)$id] = $groupB === 'A' ? 'B' : 'A';
+            $turnA = $turns[(string)$id] ?? '';
+            $turnB = $turns[(string)$partner] ?? '';
+            if ($turnA !== '' && $turnB !== ($turnA === 'A' ? 'B' : 'A')) {
+                $turns[(string)$partner] = $turnA === 'A' ? 'B' : 'A';
+            } elseif ($turnB !== '' && $turnA !== ($turnB === 'A' ? 'B' : 'A')) {
+                $turns[(string)$id] = $turnB === 'A' ? 'B' : 'A';
             }
         }
         if (!isset($db['drivers']) || !is_array($db['drivers'])) {
@@ -877,23 +1001,24 @@ final class Store
         foreach ($db['drivers'] as &$driver) {
             $id = (string)($driver['id'] ?? '');
             $driver['partnerId'] = $links[$id] ?? '';
-            $driver['group'] = $groups[$id] ?? '';
+            $driver['turn'] = $turns[$id] ?? '';
         }
         unset($driver);
+        self::syncPartnerPrimaryGroups($db);
     }
 
     /**
-     * Guarda el grupo y el compañero de un conductor. La pareja siempre queda
+     * Guarda el turno y el compañero de un conductor. La pareja siempre queda
      * simétrica: si el nuevo compañero tenía otra pareja, esta se deshace.
      *
      * @return array<string,mixed> base actualizada
      */
-    public static function setDriverPairing(array $db, string $driverId, string $group, string $partnerId): array
+    public static function setDriverPairing(array $db, string $driverId, string $turn, string $partnerId): array
     {
         $driverId = trim($driverId);
-        $group = strtoupper(trim($group));
-        if (!in_array($group, ['A', 'B', ''], true)) {
-            $group = '';
+        $turn = strtoupper(trim($turn));
+        if (!in_array($turn, ['A', 'B', ''], true)) {
+            $turn = '';
         }
         $ids = array_map('strval', array_column($db['drivers'] ?? [], 'id'));
         $exists = array_fill_keys($ids, true);
@@ -901,13 +1026,13 @@ final class Store
         if ($partnerId === '' || $partnerId === $driverId || !isset($exists[$partnerId])) {
             $partnerId = '';
         }
-        // En una pareja fija, el compañero toma el grupo opuesto: A mañana,
-        // B tarde. Si no se elige grupo, se respeta el que ya tuviera.
-        $partnerGroup = ($partnerId !== '' && $group !== '') ? ($group === 'A' ? 'B' : 'A') : '';
+        // En una pareja fija, el compañero toma el turno opuesto. Si no se elige
+        // turno, se respeta el que ya tuviera.
+        $partnerTurn = ($partnerId !== '' && $turn !== '') ? ($turn === 'A' ? 'B' : 'A') : '';
         $found = false;
         foreach ($db['drivers'] as &$driver) {
             if ((string)($driver['id'] ?? '') === $driverId) {
-                $driver['group'] = $group;
+                $driver['turn'] = $turn;
                 $driver['partnerId'] = $partnerId;
                 $found = true;
                 break;
@@ -945,11 +1070,13 @@ final class Store
             $id = (string)($driver['id'] ?? '');
             $partner = $links[$id] ?? '';
             $driver['partnerId'] = ($partner !== '' && ($links[$partner] ?? '') === $id) ? $partner : '';
-            if ($id === $partnerId && $partnerGroup !== '') {
-                $driver['group'] = $partnerGroup;
+            if ($id === $partnerId && $partnerTurn !== '') {
+                $driver['turn'] = $partnerTurn;
             }
         }
         unset($driver);
+        // El grupo principal del conductor guardado se aplica a su compañero.
+        self::syncPartnerPrimaryGroups($db, $driverId);
         return $db;
     }
 
@@ -984,6 +1111,66 @@ final class Store
             }
         }
         return false;
+    }
+
+    /**
+     * Incidencias críticas que impiden cerrar un mes: huecos de cobertura,
+     * turnos no válidos ese día, duplicados y ausencias con turno.
+     *
+     * @return list<string>
+     */
+    public static function criticalIssuesFor(array $db, string $month): array
+    {
+        $issues = [];
+        $holidays = (array)($db['holidays'] ?? []);
+        $needs = self::calculateNeeds($db);
+        $shifts = [];
+        foreach ($db['shifts'] ?? [] as $shift) {
+            if (!empty($shift['active']) && empty($shift['deepInactive'])) {
+                $shifts[(int)($shift['code'] ?? 0)] = $shift;
+            }
+        }
+        $byDate = [];
+        foreach ((array)($db['assignments'][$month] ?? []) as $key => $code) {
+            if (!ctype_digit((string)$code)) {
+                continue;
+            }
+            $parts = explode('|', (string)$key, 2);
+            if (count($parts) !== 2 || substr($parts[1], 0, 7) !== $month) {
+                continue;
+            }
+            $byDate[$parts[1]][] = ['driverId' => $parts[0], 'code' => (int)$code];
+        }
+        foreach (self::monthDays($month) as $date) {
+            if (count($issues) >= 6) {
+                break;
+            }
+            $kind = self::dayType($date, $holidays);
+            $need = (int)($needs[$kind] ?? 0);
+            $assigned = $byDate[$date] ?? [];
+            if (count($assigned) < $need) {
+                $missing = $need - count($assigned);
+                $issues[] = "Faltan {$missing} turno" . ($missing === 1 ? '' : 's') . " el {$date}";
+            }
+            $uses = [];
+            foreach ($assigned as $item) {
+                $code = (int)$item['code'];
+                $uses[$code][] = $item['driverId'];
+                if (!isset($shifts[$code]['variants'][$kind])) {
+                    $issues[] = "El turno {$code} no es válido el {$date}";
+                    continue;
+                }
+                if (self::absenceFor($db['absences'] ?? [], $item['driverId'], $date) !== null) {
+                    $issues[] = "Un conductor con ausencia tiene el turno {$code} el {$date}";
+                }
+            }
+            foreach ($uses as $code => $drivers) {
+                if (count($drivers) > 1) {
+                    $issues[] = "El turno {$code} está duplicado el {$date}";
+                }
+            }
+        }
+        return $issues;
     }
 
     /** @return list<string> fechas del mes */
@@ -1297,8 +1484,16 @@ final class Store
     }
 
     /** Autorización del conductor y restricciones de línea usando índices ya listos. */
-    private static function vehicleIsSuitable(array $ctx, array $driver, array $vehicle, string $lineCode): bool
-    {
+    private static function vehicleIsSuitable(
+        array $ctx,
+        array $driver,
+        array $vehicle,
+        string $lineCode,
+        bool $primaryOnly = false
+    ): bool {
+        if (!self::groupsAllow($driver, $ctx['lines'][$lineCode] ?? [], $primaryOnly)) {
+            return false;
+        }
         $variant = $ctx['subtypes'][(string)($vehicle['typeId'] ?? '')] ?? null;
         if (!$variant) {
             return true; // Bus antiguo sin tipo: no se puede comprobar, se respeta.
@@ -1421,9 +1616,16 @@ final class Store
         array $assignments,
         array $vehicleAssignments,
         string $ignoreKey,
-        ?array $slots = null
+        ?array $slots = null,
+        bool $primaryOnly = false
     ): array {
         $lineCode = self::shiftLineFor($shift, $kind);
+        if (!self::groupsAllow($driver, $ctx['lines'][$lineCode] ?? [], $primaryOnly)) {
+            $reason = $primaryOnly
+                ? 'El conductor no tiene el grupo principal de esta línea'
+                : 'El conductor no pertenece a ninguno de los grupos de esta línea';
+            return ['ok' => false, 'vehicle' => '', 'reason' => $reason, 'reassigned' => false];
+        }
         $desired = self::shiftVehicleFor($shift, $kind);
         $desiredVehicle = $ctx['vehicles'][$desired] ?? null;
         [$start, $end] = self::variantMinutes($variant);
@@ -1432,7 +1634,7 @@ final class Store
         }
 
         // Relevo: el turno par (2, 4, 6…) continúa con el bus del impar anterior
-        // solo si empieza cuando el mañana ya ha terminado.
+        // solo si empieza cuando ese turno ya ha terminado.
         $relief = '';
         if ($code > 1 && $code % 2 === 0) {
             $predecessor = $code - 1;
@@ -1462,7 +1664,7 @@ final class Store
             if (($vehicle['status'] ?? 'disponible') === 'taller') {
                 continue;
             }
-            if (!self::vehicleIsSuitable($ctx, $driver, $vehicle, $lineCode)) {
+            if (!self::vehicleIsSuitable($ctx, $driver, $vehicle, $lineCode, $primaryOnly)) {
                 continue;
             }
             $sameType = $desiredVehicle && (string)($vehicle['typeId'] ?? '') === (string)($desiredVehicle['typeId'] ?? '') && (string)($vehicle['typeId'] ?? '') !== '';
@@ -1489,7 +1691,7 @@ final class Store
                 $reason = "El bus {$desired} del turno no está en la flota";
             } elseif (($desiredVehicle['status'] ?? 'disponible') === 'taller') {
                 $reason = "El bus {$desired} está en taller y no hay alternativa disponible";
-            } elseif (!self::vehicleIsSuitable($ctx, $driver, $desiredVehicle, $lineCode)) {
+            } elseif (!self::vehicleIsSuitable($ctx, $driver, $desiredVehicle, $lineCode, $primaryOnly)) {
                 $reason = "El bus {$desired} no es válido para este conductor o esta línea y no hay alternativa";
             }
         }
@@ -2025,7 +2227,7 @@ final class Store
      *
      * @return array{db:array,stats:array{generated:int,reassigned:int,uncovered:int}}
      */
-    public function autoAssign(string $month, bool $overwrite = true, ?int $seed = null): array
+    public function autoAssign(string $month, bool $overwrite = true, ?int $seed = null, ?string $actorRole = null): array
     {
         $db = $this->load();
         $days = self::monthDays($month);
@@ -2140,7 +2342,7 @@ final class Store
         $reassigned = 0;
         $uncovered = 0;
         $paired = 0;
-        $crossGroup = 0;
+        $crossTurn = 0;
         $virtual = 0;
         // Descansos ya puestos en el mes (importa cuando no se sobrescribe).
         $restDays = [];
@@ -2150,10 +2352,10 @@ final class Store
                 $restDays[$id] = ($restDays[$id] ?? 0) + 1;
             }
         }
-        $hasGroups = false;
+        $hasTurns = false;
         foreach ($drivers as $drv) {
-            if (in_array(strtoupper(trim((string)($drv['group'] ?? ''))), ['A', 'B'], true)) {
-                $hasGroups = true;
+            if (in_array(strtoupper(trim((string)($drv['turn'] ?? ''))), ['A', 'B'], true)) {
+                $hasTurns = true;
                 break;
             }
         }
@@ -2254,9 +2456,9 @@ final class Store
             shuffle($pairKeys);
             $orderedCodes = [];
             foreach ($pairKeys as $pairKey) {
-                $group = $pairs[$pairKey];
-                sort($group);
-                $orderedCodes = array_merge($orderedCodes, $group);
+                $pairCodes = $pairs[$pairKey];
+                sort($pairCodes);
+                $orderedCodes = array_merge($orderedCodes, $pairCodes);
             }
             $codes = $orderedCodes;
 
@@ -2275,7 +2477,7 @@ final class Store
                         continue;
                     }
                     foreach (array_keys($linesOfDay) as $lineCode) {
-                        if (self::vehicleIsSuitable($ctx, $drv, $vehicle, $lineCode)) {
+                        if (self::vehicleIsSuitable($ctx, $drv, $vehicle, $lineCode, true)) {
                             $hasVehicle = true;
                             break 2;
                         }
@@ -2309,10 +2511,10 @@ final class Store
                 if (!$compatible) {
                     continue;
                 }
-                $group = strtoupper(trim((string)($drv['group'] ?? '')));
+                $turn = strtoupper(trim((string)($drv['turn'] ?? '')));
                 $candidates[] = [
                     'id' => $id,
-                    'group' => in_array($group, ['A', 'B'], true) ? $group : '',
+                    'turn' => in_array($turn, ['A', 'B'], true) ? $turn : '',
                     'partner' => trim((string)($drv['partnerId'] ?? '')),
                     'worked' => $worked[$id] ?? 0,
                     'consec' => $consec[$id] ?? 0,
@@ -2346,25 +2548,25 @@ final class Store
             $assignedDriverByCode = [];
             $slots = self::usedVehicleSlots($ctx, $date, $result, $vehicleResult);
 
-            // Grupo A para impares (mañana) y B para pares (tarde). Los sin grupo
-            // entran después; cambiar de grupo solo se usa si no queda otra.
-            $preferredGroup = static fn(int $code): string => ($code % 2 === 1) ? 'A' : 'B';
-            $groupRank = static function (array $candidate, int $code) use ($preferredGroup, $hasGroups): int {
-                if (!$hasGroups) {
+            // Turno A para impares y B para pares. Los sin turno entran después;
+            // cambiar de turno solo se usa si no queda otra opción.
+            $preferredTurn = static fn(int $code): string => ($code % 2 === 1) ? 'A' : 'B';
+            $turnRank = static function (array $candidate, int $code) use ($preferredTurn, $hasTurns): int {
+                if (!$hasTurns) {
                     return 0;
                 }
-                if ($candidate['group'] === $preferredGroup($code)) {
+                if ($candidate['turn'] === $preferredTurn($code)) {
                     return 0;
                 }
-                return $candidate['group'] === '' ? 1 : 2;
+                return $candidate['turn'] === '' ? 1 : 2;
             };
             $allowed = static fn(int $rank, bool $strict): bool => !$strict || $rank <= 1;
 
             $commit = function (int $idx, int $code, array $decision, array $consecutive) use (
                 &$candidates, &$result, &$vehicleResult, &$slots, &$usedCandidates,
-                &$generated, &$reassigned, &$crossGroup, &$dayAssigned, &$worked, &$consec, &$dStreak,
+                &$generated, &$reassigned, &$crossTurn, &$dayAssigned, &$worked, &$consec, &$dStreak,
                 &$lastEnd, &$lastDate, &$claimed, &$reserved,
-                $date, $kind, $byCode, $groupRank
+                $date, $kind, $byCode, $turnRank
             ): void {
                 $candidate = $candidates[$idx];
                 $id = $candidate['id'];
@@ -2379,8 +2581,8 @@ final class Store
                 if ($decision['reassigned']) {
                     $reassigned++;
                 }
-                if ($groupRank($candidate, $code) === 2) {
-                    $crossGroup++;
+                if ($turnRank($candidate, $code) === 2) {
+                    $crossTurn++;
                 }
                 $worked[$id] = ($worked[$id] ?? 0) + 1;
                 $consec[$id] = ($consec[$id] ?? 0) + 1;
@@ -2397,11 +2599,11 @@ final class Store
 
             $assign = function (int $idx, int $code, bool $strict) use (
                 &$candidates, &$result, &$vehicleResult, &$slots, &$usedCandidates, &$commit,
-                $groupRank, $allowed, $byCode, $kind, $date, $ctx, $driversById,
+                $turnRank, $allowed, $byCode, $kind, $date, $ctx, $driversById,
                 $holidays, $maxConsecutive, $exceptionDays, $exceptionRestMin,
                 $history, $allByCode, $claimed, $restOk
             ): bool {
-                if (isset($usedCandidates[$idx]) || !$allowed($groupRank($candidates[$idx], $code), $strict)) {
+                if (isset($usedCandidates[$idx]) || !$allowed($turnRank($candidates[$idx], $code), $strict)) {
                     return false;
                 }
                 $shift = $byCode[$code] ?? null;
@@ -2423,7 +2625,7 @@ final class Store
                 }
                 $decision = self::chooseServiceVehicle(
                     $ctx, $driversById[$id], $shift, $variant, $code, $kind, $date,
-                    $result, $vehicleResult, $key, $slots
+                    $result, $vehicleResult, $key, $slots, true
                 );
                 if (!$decision['ok']) {
                     return false;
@@ -2434,15 +2636,15 @@ final class Store
 
             $assignPair = function (int $oddIdx, int $evenIdx, int $oddCode, int $evenCode, bool $strict) use (
                 &$candidates, &$result, &$vehicleResult, &$slots, &$usedCandidates, &$commit, &$paired,
-                $groupRank, $allowed, $byCode, $kind, $date, $ctx, $driversById,
+                $turnRank, $allowed, $byCode, $kind, $date, $ctx, $driversById,
                 $holidays, $maxConsecutive, $exceptionDays, $exceptionRestMin,
                 $history, $allByCode, $claimed, $restOk
             ): bool {
                 if ($oddIdx === $evenIdx || isset($usedCandidates[$oddIdx]) || isset($usedCandidates[$evenIdx])) {
                     return false;
                 }
-                if (!$allowed($groupRank($candidates[$oddIdx], $oddCode), $strict)
-                    || !$allowed($groupRank($candidates[$evenIdx], $evenCode), $strict)) {
+                if (!$allowed($turnRank($candidates[$oddIdx], $oddCode), $strict)
+                    || !$allowed($turnRank($candidates[$evenIdx], $evenCode), $strict)) {
                     return false;
                 }
                 $oddShift = $byCode[$oddCode] ?? null;
@@ -2473,7 +2675,7 @@ final class Store
                 }
                 $oddDecision = self::chooseServiceVehicle(
                     $ctx, $driversById[$oddId], $oddShift, $oddVariant, $oddCode, $kind, $date,
-                    $result, $vehicleResult, $oddKey, $slots
+                    $result, $vehicleResult, $oddKey, $slots, true
                 );
                 if (!$oddDecision['ok']) {
                     return false;
@@ -2490,7 +2692,7 @@ final class Store
                 $tmpSlots[$oddDecision['vehicle']][] = [$slotStart, $slotEnd];
                 $evenDecision = self::chooseServiceVehicle(
                     $ctx, $driversById[$evenId], $evenShift, $evenVariant, $evenCode, $kind, $date,
-                    $tmpResult, $tmpVehicles, $evenKey, $tmpSlots
+                    $tmpResult, $tmpVehicles, $evenKey, $tmpSlots, true
                 );
                 if (!$evenDecision['ok']) {
                     return false;
@@ -2537,17 +2739,17 @@ final class Store
                 return false;
             };
 
-            $pairGroups = [];
+            $pairBlocks = [];
             foreach ($codes as $code) {
-                $pairGroups[(int)ceil($code / 2)][] = $code;
+                $pairBlocks[(int)ceil($code / 2)][] = $code;
             }
 
-            // Pasada estricta: parejas fijas y grupo preferido (A mañana, B tarde).
-            foreach ($pairGroups as $groupCodes) {
-                sort($groupCodes);
+            // Pasada estricta: parejas fijas y turno preferido.
+            foreach ($pairBlocks as $blockCodes) {
+                sort($blockCodes);
                 $odd = null;
                 $even = null;
-                foreach ($groupCodes as $code) {
+                foreach ($blockCodes as $code) {
                     if ($code % 2 === 1) {
                         $odd = $code;
                     } else {
@@ -2573,7 +2775,7 @@ final class Store
                         continue;
                     }
                 }
-                foreach ($groupCodes as $code) {
+                foreach ($blockCodes as $code) {
                     if (isset($filled[$code])) {
                         continue;
                     }
@@ -2584,7 +2786,7 @@ final class Store
             }
 
             // Último recurso: si aún quedan servicios, se permite saltar a un
-            // conductor del otro grupo en lugar de dejarlos descubiertos.
+            // conductor del otro turno en lugar de dejarlos descubiertos.
             foreach ($codes as $code) {
                 if (isset($filled[$code])) {
                     continue;
@@ -2850,7 +3052,7 @@ final class Store
                         $keyB = $idB . '|' . $date;
                         $decision = self::chooseServiceVehicle(
                             $ctx, $driversById[$idA], $shift, $variant, (int)$code, $kind, $date,
-                            $result, $vehicleResult, $keyA, []
+                            $result, $vehicleResult, $keyA, [], true
                         );
                         if (!$decision['ok']) {
                             continue;
@@ -2936,7 +3138,7 @@ final class Store
                             $keyB = $idB . '|' . $date;
                             $decision = self::chooseServiceVehicle(
                                 $ctx, $driversById[$idB], $shift, $variant, (int)$code, $kind, $date,
-                                $result, $vehicleResult, $keyB, []
+                                $result, $vehicleResult, $keyB, [], true
                             );
                             if (!$decision['ok']) {
                                 continue;
@@ -3026,7 +3228,7 @@ final class Store
                                 $keyB = $idB . '|' . $date;
                                 $decision = self::chooseServiceVehicle(
                                     $ctx, $driversById[$idB], $shift, $variant, (int)$code, $kind, $date,
-                                    $result, $vehicleResult, $keyB, []
+                                    $result, $vehicleResult, $keyB, [], true
                                 );
                                 if (!$decision['ok']) {
                                     continue;
@@ -3120,7 +3322,7 @@ final class Store
                     }
                     $decision = self::chooseServiceVehicle(
                         $ctx, $drv, $shift, $variant, (int)$code, $kind, $date,
-                        $result, $vehicleResult, $key, $slots
+                        $result, $vehicleResult, $key, $slots, true
                     );
                     if (!$decision['ok']) {
                         continue;
@@ -3279,7 +3481,7 @@ final class Store
                             $slots = self::usedVehicleSlots($ctx, $date, $result, $vehicleResult, $keyA);
                             $decision = self::chooseServiceVehicle(
                                 $ctx, $drvB, $shift, $variant, (int)$code, $kind, $date,
-                                $result, $vehicleResult, $keyB, $slots
+                                $result, $vehicleResult, $keyB, $slots, true
                             );
                             if (!$decision['ok']) {
                                 continue;
@@ -3481,6 +3683,13 @@ final class Store
 
         $db['assignments'][$month] = $result;
         $db['vehicleAssignments'][$month] = $vehicleResult;
+        // El colaborador puede retocar el resultado: el mes queda como borrador
+        // hasta que confirme explícitamente el guardado desde la franja superior.
+        if ($actorRole === 'colaborador') {
+            $db['settings']['draftMonths'][$month] = true;
+        } else {
+            unset($db['settings']['draftMonths'][$month]);
+        }
         $this->write($db);
         return [
             'db' => $db,
@@ -3489,7 +3698,7 @@ final class Store
                 'reassigned' => $reassigned,
                 'uncovered' => $finalUncovered,
                 'paired' => $paired,
-                'crossGroup' => $crossGroup,
+                'crossTurn' => $crossTurn,
                 'virtual' => $finalX,
             ],
         ];

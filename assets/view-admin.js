@@ -7,10 +7,10 @@
     const { S, $, $$, h, icon, fmtNum, fmtPct, fmtHours, pad2, STATUS, KIND_LABEL } = G;
     const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
-    const groupOptions = (selected) => `
-        <option value="" ${selected ? '' : 'selected'}>Sin grupo</option>
-        <option value="A" ${selected === 'A' ? 'selected' : ''}>A · Mañana</option>
-        <option value="B" ${selected === 'B' ? 'selected' : ''}>B · Tarde</option>`;
+    const turnOptions = (selected) => `
+        <option value="" ${selected ? '' : 'selected'}>Sin turno</option>
+        <option value="A" ${selected === 'A' ? 'selected' : ''}>Turno A</option>
+        <option value="B" ${selected === 'B' ? 'selected' : ''}>Turno B</option>`;
 
     const partnerOptions = (excludeId, selected) => {
         const list = G.visibleDrivers()
@@ -18,8 +18,8 @@
             .sort((a, b) => G.prettyName(a.name).localeCompare(G.prettyName(b.name), 'es'));
         return `<option value="" ${selected ? '' : 'selected'}>Sin compañero</option>` + list.map((d) => {
             const id = String(d.id);
-            const group = String(d.group || '');
-            const label = `${G.prettyName(d.name)} · ${id}${d.active ? '' : ' (inactivo)'}${group ? ' · ' + group : ''}`;
+            const turn = String(d.turn || '');
+            const label = `${G.prettyName(d.name)} · ${id}${d.active ? '' : ' (inactivo)'}${turn ? ' · ' + G.driverTurnLabel(d) : ''}`;
             return `<option value="${h(id)}" ${id === String(selected) ? 'selected' : ''}>${h(label)}</option>`;
         }).join('');
     };
@@ -66,7 +66,7 @@
         const rows = drivers.map((d) => {
             const st = stats.driverStats.get(String(d.id)) || { work: 0, hours: 0, rest: 0, vac: 0, sick: 0, personal: 0, maxConsec: 0, restFlags: 0, consFlags: 0, invalid: 0 };
             const incidents = st.restFlags + st.consFlags + st.invalid;
-            const search = norm(`${d.name} ${d.id} ${d.role} ${G.driverVehicleAuthLabel(d)} ${G.driverGroupLabel(d)} ${G.driverPartnerLabel(d)}`);
+            const search = norm(`${d.name} ${d.id} ${d.role} ${G.driverVehicleAuthLabel(d)} ${G.driverTurnLabel(d)} ${G.groupsLabel(d)} ${G.driverPartnerLabel(d)}`);
             const absenceTags = [
                 st.vac ? `<span class="tag info">${st.vac} VA</span>` : '',
                 st.sick ? `<span class="tag bad">${st.sick} BA</span>` : '',
@@ -78,7 +78,10 @@
             return `<tr class="row-click" data-person="${h(d.id)}" data-search="${h(search)}" data-active="${d.active ? '1' : '0'}">
                 <td><div class="person"><span class="avatar">${h(G.initials(d.name))}</span><div style="min-width:0"><div class="person-name" title="${h(d.name)}">${h(G.prettyName(d.name))}</div><div class="person-meta">IDC ${h(d.id)} · ${h(d.role || 'Conductor')}</div></div></div></td>
                 <td>${d.active ? '<span class="tag ok">Activo</span>' : '<span class="tag">Inactivo</span>'}</td>
-                <td>${d.group ? `<span class="tag ${d.group === 'A' ? 'info' : 'warn'}">${h(G.driverGroupLabel(d))}</span>` : '<span class="field-hint">—</span>'}</td>
+                <td>${d.turn ? `<span class="tag ${d.turn === 'A' ? 'info' : 'warn'}">${h(G.driverTurnLabel(d))}</span>` : '<span class="field-hint">—</span>'}</td>
+                <td>${G.normaliseGroup(d.primaryGroup) || G.normaliseGroups(d.secondaryGroups).length
+                    ? `<span class="tag">${h(G.groupsLabel(d))}</span>`
+                    : '<span class="field-hint">—</span>'}</td>
                 <td>${d.partnerId ? h(G.driverPartnerLabel(d)) : '<span class="field-hint">—</span>'}</td>
                 <td class="num">${st.work}</td>
                 <td><div class="stat-bar"><div class="track"><i style="width:${Math.round((st.hours / maxHours) * 100)}%"></i></div><small>${fmtHours(st.hours)}</small></div></td>
@@ -104,18 +107,19 @@
 
         const pairRows = drivers.map((d) => {
             const partner = d.partnerId ? G.driverById(d.partnerId) : null;
-            const preferred = d.group === 'A' ? 'Mañana · turnos impares' : d.group === 'B' ? 'Tarde · turnos pares' : 'Según disponibilidad';
-            const search = norm(`${d.name} ${d.id} ${G.driverGroupLabel(d)} ${partner ? partner.name : ''}`);
+            const preferred = d.turn === 'A' ? 'Turno A · impares' : d.turn === 'B' ? 'Turno B · pares' : 'Según disponibilidad';
+            const search = norm(`${d.name} ${d.id} ${G.driverTurnLabel(d)} ${G.groupsLabel(d)} ${partner ? partner.name : ''}`);
             const readOnly = G.canEdit === false;
             return `<tr data-pair-person="${h(d.id)}" data-pair-search="${h(search)}">
                 <td><div class="person"><span class="avatar">${h(G.initials(d.name))}</span><div style="min-width:0">
                     <div class="person-name" title="${h(d.name)}">${h(G.prettyName(d.name))}</div>
-                    <div class="person-meta">IDC ${h(d.id)} · ${d.active ? 'Activo' : 'Inactivo'}</div>
+                    <div class="person-meta">IDC ${h(d.id)} · ${d.active ? 'Activo' : 'Inactivo'}${G.normaliseGroup(d.primaryGroup) ? ' · ' + h(G.groupLabel(d.primaryGroup)) : ''}</div>
                 </div></div></td>
                 <td>${readOnly
-                    ? (d.group ? `<span class="tag ${d.group === 'A' ? 'info' : 'warn'}">${h(G.driverGroupLabel(d))}</span>` : '<span class="field-hint">—</span>')
-                    : `<select class="select select-sm" data-pair-group aria-label="Grupo de ${h(G.prettyName(d.name))}">${groupOptions(String(d.group || ''))}</select>`}</td>
-                <td><span class="tag ${d.group === 'A' ? 'info' : d.group === 'B' ? 'warn' : ''}">${h(preferred)}</span></td>
+                    ? (d.turn ? `<span class="tag ${d.turn === 'A' ? 'info' : 'warn'}">${h(G.driverTurnLabel(d))}</span>` : '<span class="field-hint">—</span>')
+                    : `<select class="select select-sm" data-pair-turn aria-label="Turno de ${h(G.prettyName(d.name))}">${turnOptions(String(d.turn || ''))}</select>`}</td>
+                <td><span class="tag">${h(G.groupsLabel(d))}</span></td>
+                <td><span class="tag ${d.turn === 'A' ? 'info' : d.turn === 'B' ? 'warn' : ''}">${h(preferred)}</span></td>
                 <td>${readOnly
                     ? (partner ? h(G.prettyName(partner.name)) : '<span class="field-hint">—</span>')
                     : `<select class="select select-sm" data-pair-partner aria-label="Compañero de ${h(G.prettyName(d.name))}">${partnerOptions(d.id, d.partnerId)}</select>`}</td>
@@ -127,7 +131,7 @@
 
         return `
         <div class="page-head">
-            <div><h2>Plantilla</h2><p>Consulta la carga del mes, edita fichas, parejas y grupos, y registra ausencias.</p></div>
+            <div><h2>Plantilla</h2><p>Consulta la carga del mes, edita fichas, parejas y turnos, y registra ausencias.</p></div>
             <div class="spacer"></div>
             ${excelButtons('drivers', 'Personal')}
             <button type="button" class="btn" data-new-absence>${icon('calendar')} Registrar ausencia</button>
@@ -135,7 +139,7 @@
         </div>
         <div class="seg-tabs" role="tablist" aria-label="Secciones de personal">
             <button type="button" role="tab" data-personal-tab="fichas" aria-selected="${fichasTab}" class="${fichasTab ? 'active' : ''}">${icon('users')} Fichas y carga</button>
-            <button type="button" role="tab" data-personal-tab="parejas" aria-selected="${!fichasTab}" class="${!fichasTab ? 'active' : ''}">${icon('sparkles')} Parejas y grupos</button>
+            <button type="button" role="tab" data-personal-tab="parejas" aria-selected="${!fichasTab}" class="${!fichasTab ? 'active' : ''}">${icon('sparkles')} Parejas y turnos</button>
         </div>
         <div data-personal-panel="fichas" ${fichasTab ? '' : 'hidden'}>
             <div class="kpi-row">
@@ -148,7 +152,7 @@
                 <div class="panel-head">
                     <div><h3>Conductores</h3><p>${drivers.length} fichas · carga de ${G.monthLabel(S.month)}</p></div>
                     <div class="panel-actions">
-                        <div class="search-box">${icon('search')}<input type="search" id="personal-search" placeholder="Buscar nombre, IDC, grupo o compañero…"></div>
+                        <div class="search-box">${icon('search')}<input type="search" id="personal-search" placeholder="Buscar nombre, IDC, turno o compañero…"></div>
                         <select class="select" id="personal-status">
                             <option value="all">Todos</option>
                             <option value="1">Solo activos</option>
@@ -158,10 +162,10 @@
                 </div>
                 <div class="table-wrap"><table class="data">
                     <thead><tr>
-                        <th>Conductor</th><th>Estado</th><th>Grupo</th><th>Compañero</th><th class="num">Turnos</th><th>Horas</th>
+                        <th>Conductor</th><th>Estado</th><th>Turno</th><th>Grupo</th><th>Compañero</th><th class="num">Turnos</th><th>Horas</th>
                         <th class="num">Libres</th><th>Ausencias</th><th>Autorización de vehículos</th><th class="num">Seguidos</th><th class="num">Incid.</th><th></th>
                     </tr></thead>
-                    <tbody>${rows || `<tr><td colspan="12"><div class="empty">${icon('users')}<b>Sin personal</b><p>Añade el primer conductor.</p></div></td></tr>`}</tbody>
+                    <tbody>${rows || `<tr><td colspan="13"><div class="empty">${icon('users')}<b>Sin personal</b><p>Añade el primer conductor.</p></div></td></tr>`}</tbody>
                 </table></div>
             </section>
             <section class="panel" style="margin-top:13px">
@@ -175,14 +179,14 @@
         <div data-personal-panel="parejas" ${fichasTab ? 'hidden' : ''}>
             <section class="panel">
                 <div class="panel-head">
-                    <div><h3>Parejas y grupos de turno</h3><p>El grupo A se asigna a mañana (turnos impares) y el B a tarde (pares). Autoasignar mantiene a cada pareja junta salvo baja o falta de bus; cambiar de grupo es la última opción.</p></div>
-                    <div class="panel-actions"><div class="search-box">${icon('search')}<input type="search" id="pair-search" placeholder="Buscar conductor, grupo o compañero…" value="${h(S.pairSearch)}"></div></div>
+                    <div><h3>Parejas, turnos y grupos</h3><p>El turno A se reserva para los servicios impares y el B para los pares. Cada conductor tiene un grupo principal y secundarios; los grupos se editan en su ficha. Autoasignar mantiene a cada pareja junta salvo baja o falta de bus; cambiar de turno es la última opción.</p></div>
+                    <div class="panel-actions"><div class="search-box">${icon('search')}<input type="search" id="pair-search" placeholder="Buscar conductor, turno, grupo o compañero…" value="${h(S.pairSearch)}"></div></div>
                 </div>
                 <div class="table-wrap"><table class="data">
-                    <thead><tr><th>Conductor</th><th>Grupo</th><th>Turno preferido</th><th>Compañero fijo</th><th></th></tr></thead>
-                    <tbody>${pairRows || `<tr><td colspan="5"><div class="empty">${icon('users')}<b>Sin personal</b><p>Añade conductores para formar parejas.</p></div></td></tr>`}</tbody>
+                    <thead><tr><th>Conductor</th><th>Turno</th><th>Grupo</th><th>Preferencia</th><th>Compañero fijo</th><th></th></tr></thead>
+                    <tbody>${pairRows || `<tr><td colspan="6"><div class="empty">${icon('users')}<b>Sin personal</b><p>Añade conductores para formar parejas.</p></div></td></tr>`}</tbody>
                 </table></div>
-                <div class="panel-foot"><span class="field-hint">Los cambios se guardan al elegir una opción. Al asignar un compañero, la pareja queda definida en ambas fichas y el compañero pasa automáticamente al grupo opuesto (A mañana / B tarde).</span></div>
+                <div class="panel-foot"><span class="field-hint">Los cambios se guardan al elegir una opción. Al asignar un compañero, la pareja queda definida en ambas fichas y el compañero pasa automáticamente al turno opuesto. El grupo principal es vinculante: mientras sigan siendo compañeros, los dos deben estar en el mismo grupo.</span></div>
             </section>
         </div>`;
     }
@@ -215,27 +219,27 @@
             $$('tr[data-pair-person]', view).forEach((tr) => {
                 const d = G.driverById(tr.dataset.pairPerson);
                 if (!d) return;
-                tr.querySelector('[data-pair-group]').value = String(d.group || '');
+                tr.querySelector('[data-pair-turn]').value = String(d.turn || '');
                 tr.querySelector('[data-pair-partner]').value = String(d.partnerId || '');
-                const preferred = d.group === 'A' ? 'Mañana · turnos impares' : d.group === 'B' ? 'Tarde · turnos pares' : 'Según disponibilidad';
+                const preferred = d.turn === 'A' ? 'Turno A · impares' : d.turn === 'B' ? 'Turno B · pares' : 'Según disponibilidad';
                 const tag = tr.querySelector('td:nth-child(3) .tag');
                 if (tag) {
                     tag.textContent = preferred;
-                    tag.className = `tag ${d.group === 'A' ? 'info' : d.group === 'B' ? 'warn' : ''}`;
+                    tag.className = `tag ${d.turn === 'A' ? 'info' : d.turn === 'B' ? 'warn' : ''}`;
                 }
-                tr.dataset.pairSearch = norm(`${d.name} ${d.id} ${G.driverGroupLabel(d)} ${G.driverPartnerLabel(d)}`);
+                tr.dataset.pairSearch = norm(`${d.name} ${d.id} ${G.driverTurnLabel(d)} ${G.driverPartnerLabel(d)}`);
             });
             filterPairs();
         };
 
         const savePairing = async (row) => {
             if (G.canEdit === false) return;
-            const selects = $$('select[data-pair-group], select[data-pair-partner]', row);
+            const selects = $$('select[data-pair-turn], select[data-pair-partner]', row);
             selects.forEach((select) => { select.disabled = true; });
             try {
                 const res = await G.api('saveDriverPairing', {
                     driverId: row.dataset.pairPerson,
-                    group: row.querySelector('[data-pair-group]').value,
+                    turn: row.querySelector('[data-pair-turn]').value,
                     partnerId: row.querySelector('[data-pair-partner]').value,
                 });
                 S.db = res.db;
@@ -243,7 +247,7 @@
                 S.cache = null;
                 S.rev++;
                 refreshPairs();
-                G.toast('Parejas y grupos actualizados');
+                G.toast('Parejas y turnos actualizados');
             } catch (err) {
                 G.toast('No se pudo guardar: ' + err.message, 'bad');
                 refreshPairs();
@@ -253,7 +257,7 @@
         };
 
         view.onchange = (e) => {
-            const select = e.target.closest('[data-pair-group], [data-pair-partner]');
+            const select = e.target.closest('[data-pair-turn], [data-pair-partner]');
             if (select) savePairing(select.closest('tr[data-pair-person]'));
         };
 
@@ -275,7 +279,7 @@
 
     function openDriverModal(driver) {
         const isNew = !driver;
-        const d = driver || { id: '', name: '', role: 'Conductor', active: true, phone: '', license: 'D', since: '', notes: '', authorizedFuels: [], maxVehicleSize: 0, group: '', partnerId: '' };
+        const d = driver || { id: '', name: '', role: 'Conductor', active: true, phone: '', license: 'D', since: '', notes: '', authorizedFuels: [], maxVehicleSize: 0, turn: '', primaryGroup: '', secondaryGroups: [], partnerId: '' };
         const fuels = G.vehicleFuels();
         const sizes = G.vehicleSizes();
         const authorized = d.authorizedFuels || [];
@@ -292,8 +296,15 @@
                 <div class="field"><label>Carnet</label><input id="drv-license" value="${h(d.license || 'D')}"></div>
                 <div class="field"><label>Fecha de alta</label><input type="date" id="drv-since" value="${h(d.since || '')}"></div>
                 <div class="field"><label>Estado</label><label class="switch" style="height:34px"><input type="checkbox" id="drv-active" ${d.active ? 'checked' : ''}><i></i> Activo en el cuadrante</label></div>
-                <div class="field"><label>Grupo de turno</label><select id="drv-group">${groupOptions(String(d.group || ''))}</select></div>
+                <div class="field"><label>Turno</label><select id="drv-turn">${turnOptions(String(d.turn || ''))}</select></div>
                 <div class="field"><label>Compañero fijo</label><select id="drv-partner">${partnerOptions(d.id, d.partnerId)}</select></div>
+                <div class="field"><label>Grupo principal</label><select id="drv-primary-group">${G.groupOptions(d.primaryGroup)}</select>
+                    <span class="field-hint">Solo este grupo se usa al autoasignar. Si tiene compañero fijo, el grupo se aplica a los dos.</span></div>
+                <div class="field full auth-block">
+                    <label>Grupos secundarios</label>
+                    <div class="auth-fuels">${G.groupCheckboxes('drv-secondary-group', d.secondaryGroups)}</div>
+                    <p class="field-hint">Permiten trabajar líneas de esos grupos, pero nunca se autoasignan.</p>
+                </div>
                 <div class="field full auth-block">
                     <label>Autorización de vehículos</label>
                     <p class="field-hint">Marca uno o varios combustibles y el tope de metros para vehículos rígidos. Autorizar 15 m permite también 9 o 12 m, pero solo con los combustibles marcados. Los articulados se autorizan aparte. La marca y el modelo no influyen.</p>
@@ -326,7 +337,9 @@
                         license: card.querySelector('#drv-license').value.trim(),
                         since: card.querySelector('#drv-since').value,
                         notes: card.querySelector('#drv-notes').value.trim(),
-                        group: card.querySelector('#drv-group').value,
+                        turn: card.querySelector('#drv-turn').value,
+                        primaryGroup: card.querySelector('#drv-primary-group').value,
+                        secondaryGroups: $$('[name="drv-secondary-group"]:checked', card).map((el) => el.value),
                         partnerId: card.querySelector('#drv-partner').value,
                         authorizedFuels: $$('[data-auth-fuel]:checked', card).map((el) => el.value),
                         maxVehicleSize: Number(card.querySelector('#drv-max-size').value) || 0,
@@ -923,7 +936,7 @@
             .sort(G.compareLines)
             .map((l) => `<div class="line-rule-row">
                 <span class="tag line"><i class="swatch" style="background:${h(l.color || '#64748b')}"></i>${h(l.code)}</span>
-                <div class="line-rule-main"><b>${h(l.name)}</b><span>${h(G.lineRestrictionLabel(l))}</span></div>
+                <div class="line-rule-main"><b>${h(l.name)}</b><span>${h(G.groupsLabel(l))} · ${h(G.lineRestrictionLabel(l))}</span></div>
                 <button type="button" class="icon-btn" data-edit-line="${h(l.code)}" title="Editar restricciones">${icon('edit')}</button>
                 ${G.canEdit === false ? '' : `<button type="button" class="icon-btn" data-del-line="${h(l.code)}" title="Eliminar línea">${icon('trash')}</button>`}
             </div>`).join('');
@@ -943,7 +956,7 @@
         </div>
         <section class="panel">
             <div class="panel-head">
-                <div><h3>Restricciones por línea</h3><p>Combustibles permitidos o prohibidos y tamaños de bus admitidos</p></div>
+                <div><h3>Restricciones por línea</h3><p>Grupos 1–4, combustibles permitidos o prohibidos y tamaños de bus admitidos</p></div>
                 ${G.canEdit === false ? '' : '<div class="panel-actions"><button type="button" class="btn btn-sm" data-new-line>' + icon('plus') + ' Añadir línea</button></div>'}
             </div>
             <div class="line-rule-grid">${lineCards}</div>
@@ -1006,18 +1019,25 @@
 
     function openLineModal(line) {
         const isNew = !line;
-        const l = line || { code: '', name: '', color: '#64748b', fuelMode: 'all', fuelValues: [], sizeMode: 'all', sizeValues: [], maxSize: 0 };
+        const l = line || { code: '', name: '', color: '#64748b', fuelMode: 'all', fuelValues: [], sizeMode: 'all', sizeValues: [], maxSize: 0, primaryGroup: '', secondaryGroups: [] };
         const fuels = G.vehicleFuels();
         const sizes = G.vehicleSizes();
         const modal = G.openModal({
             title: isNew ? 'Nueva línea' : `Línea ${l.code}`,
             subtitle: isNew
-                ? 'Código, nombre y restricciones de la nueva línea'
-                : 'Restricciones de combustible y tamaño para el material de esta línea',
+                ? 'Código, nombre, grupos y restricciones de la nueva línea'
+                : 'Grupos y restricciones de combustible y tamaño para el material de esta línea',
             body: `<div class="form-grid">
                 <div class="field"><label>Código <em>L, C o P seguido de número</em></label><input id="line-code" value="${h(l.code)}" ${isNew ? 'placeholder="L20"' : 'disabled'} autocomplete="off"></div>
                 <div class="field"><label>Nombre</label><input id="line-name" value="${h(l.name || '')}" ${isNew ? 'placeholder="Línea 20"' : ''}></div>
                 <div class="field"><label>Color</label><input id="line-color" type="color" value="${h(l.color || '#64748b')}"></div>
+                <div class="field"><label>Grupo principal</label><select id="line-primary-group">${G.groupOptions(l.primaryGroup, 'Sin grupo (sin restricción)')}</select>
+                    <span class="field-hint">La autoasignación solo compara este grupo con el principal del conductor.</span></div>
+                <div class="field full rule-block">
+                    <label>Grupos secundarios</label>
+                    <div class="auth-fuels">${G.groupCheckboxes('line-secondary-group', l.secondaryGroups)}</div>
+                    <p class="field-hint">Un conductor con cualquiera de estos grupos puede trabajar la línea a mano. Sin grupos, la línea no restringe.</p>
+                </div>
                 <div class="field full rule-block">
                     <label>Combustibles</label>
                     <select id="line-fuel-mode">
@@ -1085,6 +1105,8 @@
                                 sizeMode: sizeMode.value,
                                 sizeValues: $$('[data-line-size]:checked', card).map((el) => Number(el.value)),
                                 maxSize: Number(card.querySelector('#line-max-size').value) || 0,
+                                primaryGroup: card.querySelector('#line-primary-group').value,
+                                secondaryGroups: $$('[name="line-secondary-group"]:checked', card).map((el) => el.value),
                             },
                         });
                         S.db = res.db;

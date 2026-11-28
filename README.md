@@ -1,4 +1,4 @@
-<img src="https://github.com/X43K/GesKua/blob/c6502405e503cbc6737fea15fb67896808d1db27/images/logo.webp" alt="GesKua · Personal y flota" width="460">
+<img src="images/logo.png" alt="GesKua · Personal y flota" width="460">
 
 Aplicación web para planificar el trabajo de una plantilla de conductores: cuadrante
 mensual, altas y bajas de personal, ausencias, flota, turnos y métricas de
@@ -154,15 +154,17 @@ intentos. Los intentos fallidos de usuarios inexistentes o inactivos no cuentan.
   cuadrante. Los domingos y festivos se distinguen visualmente. La cabecera
   resume cobertura, horas y avisos.
 - **Personal**: dos pestañas. **Fichas y carga** muestra la búsqueda, la ficha
-  de cada conductor (nombre, categoría, estado, grupo, compañero, combustibles
-  autorizados, tope de metros y autorización de articulados), las altas, las
-  ediciones, las bajas y las ausencias del mes, además de los botones **Excel**
-  (descargar) y **Subir Excel**. Los tipos de ausencia son `VA` vacaciones, `BA`
-   baja médica, `AP` asuntos propios, `P` para permiso por ingreso, cuidados o
-   fallecimiento (tres tipos distintos con la misma marca visual), `HS` horas
-   sindicales y `R` horas registro. **Parejas y grupos** permite elegir el grupo A/B y
-  el compañero fijo de cada trabajador; los cambios se guardan al seleccionar la
-  opción y la pareja queda reflejada en ambas fichas.
+  de cada conductor (nombre, categoría, estado, turno, grupo principal,
+  grupos secundarios, compañero, combustibles autorizados, tope de metros y
+  autorización de articulados), las altas, las ediciones, las bajas y las
+  ausencias del mes, además de los botones **Excel** (descargar) y **Subir Excel**.
+  Los tipos de ausencia son `VA` vacaciones, `BA` baja médica, `AP` asuntos
+  propios, `P` para permiso por ingreso, cuidados o fallecimiento (tres tipos
+  distintos con la misma marca visual), `HS` horas sindicales y `R` horas registro.
+  **Parejas y turnos** permite elegir el Turno A o el Turno B y el compañero fijo
+  de cada trabajador; los cambios se guardan al seleccionar la opción y la pareja
+  queda reflejada en ambas fichas. Los grupos 1–4 se editan en **Fichas y carga**
+  y en cada línea de **Turnos → Restricciones**.
 - **Flota**: catálogo de modelos de autobús y tarjetas de vehículos con
   matrícula, tipo del catálogo, foto y estado. Un botón alterna entre
   disponible y taller. El mapa de servicios indica qué bus lleva cada asignación.
@@ -193,7 +195,8 @@ intentos. Los intentos fallidos de usuarios inexistentes o inactivos no cuentan.
 - **Inspector**: al hacer clic en una celda sin paleta activa se abre un panel con
   el detalle del conductor, su carga del mes y las opciones de la celda.
 - **Panel del día**: pulsa la cabecera de un día para ver los servicios asignados,
-  la cobertura y los huecos.
+  la cobertura y los huecos. Los servicios sin cubrir aparecen arriba del todo y,
+  al asignarlos, los conductores disponibles se muestran primero.
 - **Guardado**: cada cambio se envía en segundo plano por lotes. El indicador de la
   barra superior muestra «Guardando…» y vuelve a «Guardado» al confirmar.
 - **Deshacer**: botón de la barra o `⌘Z` / `Ctrl+Z` deshace el último cambio.
@@ -202,11 +205,15 @@ intentos. Los intentos fallidos de usuarios inexistentes o inactivos no cuentan.
   48 h de descanso propio y no reutilizable), repartiendo la carga entre la
   plantilla. Solo asigna buses
   autorizados y válidos para la línea, prioriza el relevo entre turnos impar y
-  par, mantiene juntas a las parejas fijas y reserva el grupo A para mañana y el B
-  para tarde. Al terminar muestra servicios generados, buses reasignados, parejas
-  juntas, cambios de grupo de emergencia y descubiertos. El resultado se puede
-  revisar y ajustar a mano. El colaborador solo puede autoasignar mientras el mes
-  no tenga turnos; una vez generado, ese mes queda bloqueado para su cuenta.
+  par, mantiene juntas a las parejas fijas, usa el Turno A para los impares y el
+  Turno B para los pares, y respeta el grupo principal de cada línea. Al terminar
+  muestra servicios generados, buses reasignados, parejas juntas, cambios de turno
+  de emergencia y descubiertos. El resultado se puede revisar y ajustar a mano.
+  El colaborador puede autoasignar y retocar el mes mientras no queden incidencias
+  críticas; cuando el cuadrante esté listo aparece arriba una franja con
+  **Guardar y bloquear**. Solo al pulsarla se cierra el mes para su cuenta; hasta
+  entonces puede seguir cambiando celdas sin que aparezca un modal que tape el
+  cuadrante.
 - **Limpiar**: borra los turnos y descansos del mes, pero conserva las ausencias
   (`VA`, `BA`, `AP`, `P`, `HS` y `R`), la plantilla, la flota, los turnos y los festivos.
   El colaborador no puede usarlo: no modifica ajustes ni un mes ya asignado.
@@ -289,7 +296,7 @@ X                 = capacidad − turnos totales del mes
 aparece en la paleta, en el cuadrante y en Excel con la letra `X`, en negro, pero
 no cubre servicio, no suma horas y **no tiene horario**. Por eso no interviene en
 el cálculo de descansos de 12 horas ni consume cupo de descansos reducidos: no se
-inventa una jornada de mañana ni de tarde. Para medir descansos se omiten las
+inventa una jornada con horario de servicio. Para medir descansos se omiten las
 celdas `X` y se usan los turnos reales más próximos.
 
 Al autoasignar, **ningún conductor recibe menos de los días libres calculados
@@ -431,38 +438,47 @@ esa medida (por ejemplo 10 m): si se crea más adelante, la autorización ya est
 preparada. Al borrar un combustible del catálogo, este se quita también de las
 fichas de personal y de las líneas.
 
-## Parejas fijas y grupos A/B
+## Parejas, turnos y grupos
 
-En **Personal → Parejas y grupos** se asigna a cada trabajador un grupo (`A` o
-`B`, o ninguno) y un compañero fijo. Los datos se guardan en cada ficha como
-`driver.group` y `driver.partnerId`. La acción `saveDriverPairing` mantiene la
-pareja simétrica: si se elige a otro compañero, se deshacen los vínculos
-anteriores de ambos. Al guardar una pareja con grupo definido, el compañero
-queda automáticamente en el grupo opuesto: si Paco es A, Pedro pasa a B, y al
-revés. Las parejas ya guardadas se ajustan solas al cargar los datos, así que
-basta con poner el grupo a uno de los dos. Para dejar a alguien sin grupo hay
-que quitar primero su compañero fijo.
+En **Personal → Parejas y turnos** se elige para cada trabajador el Turno A o el
+Turno B y un compañero fijo. Los datos se guardan como `driver.turn` y
+`driver.partnerId`. La acción `saveDriverPairing` mantiene la pareja simétrica:
+si se elige a otro compañero, se deshacen los vínculos anteriores de ambos. Al
+guardar una pareja con turno definido, el compañero queda automáticamente en el
+turno opuesto: si Paco tiene el Turno A, Pedro pasa al Turno B, y al revés. Las
+parejas ya guardadas se ajustan solas al cargar los datos, así que basta con
+poner el turno a uno de los dos.
+
+En **Fichas y carga** y en las líneas de **Turnos → Restricciones** se asignan
+los grupos **1, 2, 3 y 4**: cada ficha tiene un grupo principal y puede tener
+uno o varios secundarios. El grupo principal es vinculante entre compañeros: si
+uno de la pareja está asignado a un grupo, el otro permanece en ese mismo grupo
+mientras sigan siendo compañeros. En la asignación manual basta con que cualquier
+grupo del conductor coincida con cualquier grupo de la línea. La autoasignación solo
+compara el grupo principal del conductor con el principal de la línea; los
+secundarios sirven para trabajar esa línea a mano, pero nunca se autoasignan.
+Una línea sin grupos no restringe; un conductor sin grupo no puede trabajar
+líneas que tengan grupo. En el Excel de Personal se exportan como
+`Grupo_principal` y `Grupos_secundarios`.
 
 Si un conductor se queda sin pareja porque su compañero se ha dado de baja, ya
-sea por un Excel o por un borrado manual, **conserva su grupo A/B pero se queda
-sin compañero asignado**. El vínculo roto se recuerda en `partnerPendingId` y
-`partnerBrokenAt`. Si el compañero reaparece antes de los 40 días acordados, la
-pareja se restaura automáticamente y el que vuelve toma el grupo opuesto. Si
-reaparece pasados esos 40 días, ya no se restaura: el antiguo compañero quedó
-archivado. Un Excel nunca reasigna parejas por sí mismo; se gestionan siempre
-desde la interfaz.
+sea por un Excel o por un borrado manual, **conserva su turno y sus grupos, pero
+se queda sin compañero asignado**. El vínculo roto se recuerda en
+`partnerPendingId` y `partnerBrokenAt`. Si el compañero reaparece antes de los
+40 días acordados, la pareja se restaura automáticamente y el que vuelve toma el
+turno opuesto. Si reaparece pasados esos 40 días, ya no se restaura: el antiguo
+compañero quedó archivado. Un Excel nunca reasigna parejas por sí mismo; se
+gestionan siempre desde la interfaz.
 
-El grupo **A** se reserva para los turnos impares (mañana) y el **B** para los
-pares (tarde). `autoasignar` intenta colocar juntos a cada par en su turno
-preferido. Si el compañero está de baja, ya tiene otro servicio ese día o no
-tiene un bus válido, se busca otro conductor del mismo grupo antes que romper la
-pareja. Solo en una segunda pasada, cuando todavía queden servicios sin cubrir,
-se permite saltar a un conductor del otro grupo; esos casos se cuentan en
-`stats.crossGroup` y se avisan en el resumen final.
-
-Si ningún conductor tiene grupo, la preferencia se ignora para no alterar datos
-antiguos. Las parejas tampoco se fuerzan cuando no hay bus apto para ambos: la
-validación de flota y autorizaciones sigue teniendo prioridad.
+El Turno A se reserva para los servicios impares y el Turno B para los pares.
+`autoasignar` intenta colocar juntos a cada par en su turno preferido. Si el
+compañero está de baja, ya tiene otro servicio ese día o no tiene un bus válido,
+se busca otro conductor del mismo turno antes que romper la pareja. Solo en una
+segunda pasada, cuando todavía queden servicios sin cubrir, se permite cambiar
+de turno; esos casos se cuentan en `stats.crossTurn` y se avisan en el resumen
+final. Si nadie tiene turno asignado, la preferencia se ignora para no alterar
+datos antiguos. Las parejas tampoco se fuerzan cuando no hay bus apto para
+ambos: la validación de flota y autorizaciones sigue teniendo prioridad.
 
 ## Ciclo Excel de inactividad y archivo
 
@@ -472,7 +488,7 @@ son independientes y se exportan por separado:
 
 - **Personal** (`personal-YYYY-MM-DD.xls`): IDC, nombre, rol, activo, teléfono,
   carnet, antigüedad, notas, combustibles autorizados, tope de metros,
-  articulados, grupo y compañero.
+  articulados, turno, grupo principal, grupos secundarios y compañero.
 - **Flota** (`flota-YYYY-MM-DD.xls`): solo vehículos (Bus, matrícula, modelo,
   tipo, id de variante, estado, km, antigüedad y notas). No incluye modelos ni
   variantes del catálogo.
@@ -499,7 +515,7 @@ con lo que ya existe y aplica este ciclo:
 2. **Falta en el Excel**: es una ausencia del archivo, distinta de estar inactivo.
    Se anota en `missingSince` con la fecha actual y, si estaba activa, pasa a
    inactiva ese mismo día. En los conductores se rompe la pareja, conservando
-   grupo A/B y `partnerBrokenAt` por si vuelve.
+   turno, grupos y `partnerBrokenAt` por si vuelve.
 3. **Sigue sin aparecer 40 días o más**: solo entonces pasa a **inactivo profundo**
    (`deepInactive: true`). El plazo cuenta desde `missingSince`, no desde
    `inactiveFrom`, así que una baja comunicada por la columna `Activo` no archiva
@@ -552,11 +568,11 @@ turno. Al vaciar un mes también se borra ese mapa.
 
 ### Relevo entre turnos
 
-Los turnos impares son de mañana y los pares de tarde: el turno 2 releva al 1, el
-4 al 3, y así sucesivamente. La tarde continúa con el bus del mañana **solo si
-empieza cuando el turno anterior ya ha terminado**; si comienza antes del relevo,
-arranca un servicio nuevo con otro bus. También puede haber tardes que no relevan
-a nadie y mañanas sin relevo. Para decidirlo se comparan los horarios de la
+Los turnos pares relevan a los impares: el turno 2 releva al 1, el 4 al 3, y así
+sucesivamente. El turno par continúa con el bus del impar **solo si empieza
+cuando el anterior ya ha terminado**; si comienza antes del relevo, arranca un
+servicio nuevo con otro bus. También puede haber turnos pares que no relevan a
+nadie e impares sin relevo. Para decidirlo se comparan los horarios de la
 variante del día (`lv`, `sab` o `dom`) y se busca qué bus llevó el turno impar ese
 mismo día. La ocupación de buses se trata como preferencia, no como bloqueo,
 porque el propio Excel ya reutiliza buses en servicios solapados.
@@ -564,7 +580,7 @@ porque el propio Excel ya reutiliza buses en servicios solapados.
 `saveAssignments` devuelve `saved`, `rejected` (con el motivo de cada rechazo),
 `reassigned` (bus anterior y nuevo) y el mapa `vehicleAssignments` resultante.
 `autoAssign` devuelve el estado completo y un resumen `stats` con `generated`,
-`reassigned`, `uncovered`, `paired` y `crossGroup`.
+`reassigned`, `uncovered`, `paired` y `crossTurn`.
 
 ## Reglas de autoasignación
 
@@ -581,16 +597,18 @@ Recorre los días del mes y, para cada uno:
    turno anterior y el inicio del nuevo.
 3. Recorre las parejas de turnos `(1,2)`, `(3,4)`… y cubre antes el impar, para
    que el par pueda heredar su bus cuando no solapen. Dentro de cada pareja
-   intenta primero una pareja fija de conductores: A en el impar y B en el par,
-   validando ambos buses a la vez antes de confirmar ninguno.
+   intenta primero una pareja fija de conductores: Turno A en el impar y Turno B
+   en el par, validando ambos buses a la vez antes de confirmar ninguno.
 4. Ordena al resto de conductores por menor carga, menor racha y un desempate
-   pseudoaleatorio estable por mes. Prefiere el grupo A para impares y el B para
-   pares; los conductores sin grupo entran después. Descarta de antemano a quien
-   no puede conducir ningún bus válido para las líneas del día.
+   pseudoaleatorio estable por mes. Prefiere el Turno A para impares y el Turno B
+   para pares. Cuando la línea tiene grupo principal, solo admite conductores
+   cuyo grupo principal coincida con él. Descarta de antemano a quien no puede
+   conducir ningún
+   bus válido para las líneas del día.
 5. Valida cada servicio con las reglas descritas en **Validación conjunta al
    asignar** y guarda el bus elegido en `vehicleAssignments`. Solo si quedan
-   huecos se hace una segunda pasada permitiendo cambiar de grupo; esos cambios
-   se cuentan en `stats.crossGroup`. Un servicio sin bus apto queda descubierto y
+   huecos se hace una segunda pasada permitiendo cambiar de turno; esos cambios
+   se cuentan en `stats.crossTurn`. Un servicio sin bus apto queda descubierto y
    se cuenta en `stats.uncovered`, mientras que `stats.paired` cuenta los turnos
    cubiertos por parejas fijas.
 6. Marca `D` hasta completar los días libres objetivo del mes (con un mínimo de
@@ -630,11 +648,14 @@ cuadrante y `HR` se muestra como `R`. Los antiguos `V`, `B`, `A`, `P` y `R` se
 migran automáticamente al cargar (`P` pasa a `PI` y `R` pasa a `HR`). El bus real de
 cada servicio se guarda en paralelo en `db.vehicleAssignments[mes][clave]`, como
 se describe en **Validación conjunta al asignar**. Cada ficha de `db.drivers`
-incluye además `group` (`A`, `B` o vacío), `partnerId` (IDC del compañero o
-vacío) y, para las parejas rotas, `partnerPendingId` y `partnerBrokenAt`, según
-**Parejas fijas y grupos A/B**. Los tres catálogos (`drivers`, `vehicles` y
-`shifts`) llevan también `active`, `inactiveFrom`, `lastSeen` y `deepInactive`
-para el ciclo descrito en **Ciclo Excel de inactividad y archivo**.
+incluye además `turn` (`A`, `B` o vacío), `primaryGroup` y `secondaryGroups`
+(grupos 1–4), `partnerId` (IDC del compañero o vacío) y, para las parejas rotas,
+`partnerPendingId` y `partnerBrokenAt`, según **Parejas, turnos y grupos**. Los
+tres catálogos (`drivers`, `vehicles` y `shifts`) llevan también `active`,
+`inactiveFrom`, `lastSeen` y `deepInactive` para el ciclo descrito en **Ciclo
+Excel de inactividad y archivo**. Los meses que el colaborador tiene pendientes
+de guardar se marcan en `settings.draftMonths` hasta que pulsa **Guardar y
+bloquear**.
 
 - **Restaurar plantilla vacía** (Ajustes): copia `seed.json` sobre `db.json`, sin
   conductores, turnos, líneas ni vehículos; las cuentas no se tocan.
@@ -663,8 +684,8 @@ acepta GET. Salvo `login` y `session`, requieren una sesión iniciada.
 | `importCsv` | Aplica las filas de `drivers`, `vehicles` o `shifts` (convertidas desde un Excel real `.xls`/`.xlsx` o desde un CSV) con el ciclo de inactividad y archivo; devuelve `db` y `result` con el resumen (`created`, `updated`, `changed`, `reactivated`, `deactivated`, `archived`, `ignored`). `changed` cuenta solo las fichas cuyos datos han variado de verdad; el aviso distingue los «sin cambios» de los realmente actualizados. |
 | `saveAssignments` | Valida y guarda un lote de celdas de un mes; devuelve `saved`, `rejected`, `reassigned` y `vehicleAssignments`. |
 | `importSchedule` | Importa un lote de celdas del Excel del cuadrante al mes indicado, reutilizando la misma validación que `saveAssignments`. Solo `admin` y `editor`; el resto recibe HTTP `403`. Devuelve `saved`, `rejected`, `reassigned` y `db`. |
-| `saveDriver` / `deleteDriver` | Alta, edición o baja de conductor (incluye autorizaciones, grupo y compañero). |
-| `saveDriverPairing` | Guarda `group` y `partnerId` de un conductor; mantiene la pareja simétrica y limpia vínculos anteriores. |
+| `saveDriver` / `deleteDriver` | Alta, edición o baja de conductor (incluye autorizaciones, turno, grupos y compañero). |
+| `saveDriverPairing` | Guarda `turn` y `partnerId` de un conductor; mantiene la pareja simétrica y limpia vínculos anteriores. |
 | `saveLine` | Actualiza nombre, color y restricciones de combustible/tamaño de una línea. |
 | `saveVehicle` / `deleteVehicle` | Alta, edición o baja de vehículo (con `typeId` y foto). |
 | `saveVehicleType` / `deleteVehicleType` | Alta, edición o baja de modelo del catálogo. |
@@ -674,7 +695,8 @@ acepta GET. Salvo `login` y `session`, requieren una sesión iniciada.
 | `saveNeeds` | Recalcula las necesidades desde los turnos (se mantiene por compatibilidad; ya no acepta valores manuales). |
 | `saveSettings` | Guarda reglas (`maxConsecutive`, `minRest`) y mes activo. |
 | `saveAbsence` / `deleteAbsence` | Alta, edición o baja de ausencia. |
-| `autoAssign` | Genera el cuadrante del mes indicado; devuelve `db` y `stats` (`generated`, `reassigned`, `uncovered`, `paired`, `crossGroup`). |
+| `autoAssign` | Genera el cuadrante del mes indicado; devuelve `db` y `stats` (`generated`, `reassigned`, `uncovered`, `paired`, `crossTurn`). |
+| `finalizeMonth` | Cierra el borrador del colaborador una vez no quedan incidencias críticas; bloquea ese mes para su cuenta. |
 | `reset` | Restaura la plantilla vacía (`{}`) o vacía un mes (`{month: "YYYY-MM"}`). |
 
 ## Estructura
@@ -689,13 +711,14 @@ app/geskua/
   lib/Auth.php           usuarios, roles, sesiones y contraseñas
   lib/Compat.php         respaldo de mbstring para servidores sin la extensión
   lib/Version.php        lectura de la firma desde version.xk
+  lib/Update.php         comprobación e instalación de versiones desde GitHub
   lib/Store.php          persistencia, normalización, validación de buses, relevos y autoasignación
   assets/base.js         estado, caché, API, modales, celdas y guardado optimista
   assets/auth.js         menú de usuario, perfil y cambio inicial de credenciales
   assets/xlsx.full.min.js  lectura y escritura de Excel real en el navegador
   assets/app.js          cálculo del mes, navegación, arranque, deshacer y Excel/CSV
   assets/view-cuadrante.js  cuadrante, paleta, inspector y panel del día
-  assets/view-admin.js   personal (fichas, parejas y grupos), ausencias, flota y turnos
+  assets/view-admin.js   personal (fichas, parejas, turnos y grupos), ausencias, flota y turnos
   assets/view-analytics.js  resumen y ajustes
   assets/view-users.js   gestión de usuarios (administradores)
   assets/icon-192.png    icono PWA 192x192
@@ -715,16 +738,22 @@ app/geskua/
 La plantilla que se entrega en GitHub está vacía a propósito; cada instalación
 debe dar de alta su propio personal, flota y turnos.
 
+Cuando GitHub publica una versión posterior, el panel de la barra lateral avisa
+a todos los usuarios. Solo un Superadministrador o un Administrador puede
+aplicar la actualización. Nunca se descargan `db.json`, `users.json`,
+`seed.json` ni otros archivos de datos.
+
 ## Capturas
 
+Las tres imágenes están anonimizadas: nombres, IDC, números de bus y códigos
+identificativos aparecen pixelados. Solo se muestran la interfaz y los datos
+agregados.
 
-<img src="https://github.com/X43K/GesKua/blob/80beef302287610a4a1d1d5adc4df058e60cd424/images/1.webp" alt="Ejemplo 1">
+[![Ejemplo 1: cuadrante mensual](images/cuadrante.png)](images/cuadrante.png)
 
-<img src="https://github.com/X43K/GesKua/blob/80beef302287610a4a1d1d5adc4df058e60cd424/images/2.webp" alt="Ejemplo 2">
+[![Ejemplo 2: plantilla de conductores](images/personal.png)](images/personal.png)
 
-<img src="https://github.com/X43K/GesKua/blob/80beef302287610a4a1d1d5adc4df058e60cd424/images/3.webp" alt="Ejemplo 3">
-
-<img src="https://github.com/X43K/GesKua/blob/80beef302287610a4a1d1d5adc4df058e60cd424/images/4.webp" alt="Ejemplo 4">
+[![Ejemplo 3: flota de vehículos](images/flota.png)](images/flota.png)
 
 ## Notas
 

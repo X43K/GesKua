@@ -448,8 +448,8 @@
             ['id', 'IDC'], ['name', 'Nombre'], ['firstName', 'Nombre propio'], ['lastName', 'Apellidos'],
             ['role', 'Rol'], ['active', 'Activo'], ['phone', 'Telefono'], ['license', 'Carnet'],
             ['since', 'Antiguedad'], ['notes', 'Notas'], ['authorizedFuels', 'Combustibles'],
-            ['maxVehicleSize', 'Tope_metros'], ['allowsArticulated', 'Articulados'], ['group', 'Grupo'],
-            ['partnerId', 'Companero'],
+            ['maxVehicleSize', 'Tope_metros'], ['allowsArticulated', 'Articulados'], ['turn', 'Turno'],
+            ['primaryGroup', 'Grupo_principal'], ['secondaryGroups', 'Grupos_secundarios'], ['partnerId', 'Companero'],
         ],
         vehicles: [
             ['id', 'Bus'], ['plate', 'Matricula'], ['model', 'Modelo'], ['kind', 'Tipo'],
@@ -545,7 +545,8 @@
                 role: d.role || 'Conductor', active: d.active, phone: d.phone || '', license: d.license || '',
                 since: d.since || '', notes: d.notes || '', authorizedFuels: d.authorizedFuels || [],
                 maxVehicleSize: d.maxVehicleSize || 0, allowsArticulated: !!d.allowsArticulated,
-                group: d.group || '', partnerId: d.partnerId || '',
+                turn: d.turn || '', primaryGroup: G.normaliseGroup(d.primaryGroup),
+                secondaryGroups: G.normaliseGroups(d.secondaryGroups), partnerId: d.partnerId || '',
             }));
         }
         if (kind === 'vehicles') {
@@ -770,7 +771,7 @@
             '[data-act="undo"]', '[data-act="auto"]', '[data-act="clear"]',
             '[data-paint-code]', '[data-paint-status]', '[data-paint-erase]', '[data-paint-exit]',
             '[data-new-driver]', '[data-edit-driver]', '[data-new-absence]', '[data-edit-absence]', '[data-del-absence]',
-            '[data-pair-group]', '[data-pair-partner]',
+            '[data-pair-turn]', '[data-pair-partner]',
             '[data-new-fleet]', '[data-edit-fleet]', '[data-del-fleet]', '[data-toggle-fleet]',
             '[data-new-type]', '[data-edit-type]', '[data-del-type]',
             '[data-new-subtype]', '[data-edit-subtype]', '[data-del-subtype]',
@@ -811,7 +812,7 @@
             e.stopImmediatePropagation();
         }, true);
         document.addEventListener('change', (e) => {
-            if (G.canEdit !== false || !e.target.closest('[data-pair-group], [data-pair-partner]')) return;
+            if (G.canEdit !== false || !e.target.closest('[data-pair-turn], [data-pair-partner]')) return;
             e.preventDefault();
             e.stopImmediatePropagation();
         }, true);
@@ -883,8 +884,59 @@
         });
     }
 
+    /* El aviso de actualización se muestra a todos; el botón solo existe para
+       administradores, porque así se genera en index.php. */
+    function bindUpdatePanel() {
+        const button = $('#update-apply');
+        if (!button) return;
+        button.addEventListener('click', async () => {
+            const panel = $('#update-panel');
+            const accepted = await G.confirmDialog(
+                'Actualizar GesKua',
+                'Se instalarán solo los archivos de programa desde GitHub. No se modificarán tus datos, usuarios ni plantillas.',
+                { confirm: 'Actualizar' }
+            );
+            if (!accepted) return;
+            panel?.classList.add('is-busy');
+            button.disabled = true;
+            try {
+                const res = await G.api('applyUpdate');
+                if (!res.available && !res.updated) {
+                    G.toast('Ya tienes la versión más reciente.');
+                    if (panel) panel.hidden = true;
+                    return;
+                }
+                G.toast(`Actualizado a ${res.label || res.version}`, 'ok');
+                setTimeout(() => location.reload(), 900);
+            } catch (err) {
+                G.toast(err.message || 'No se pudo actualizar.', 'bad');
+            } finally {
+                panel?.classList.remove('is-busy');
+                button.disabled = false;
+            }
+        });
+    }
+
+    async function checkUpdates() {
+        const panel = $('#update-panel');
+        if (!panel) return;
+        try {
+            const res = await G.api('checkUpdate');
+            if (!res.available) return;
+            const label = res.label || (res.version ? `GesKua v.${res.version}` : 'Nueva versión disponible');
+            const version = $('#update-version');
+            if (version) version.textContent = label;
+            const link = $('#update-link');
+            if (link && res.url) link.href = res.url;
+            panel.hidden = false;
+        } catch {
+            // Una comprobación fallida nunca debe impedir el uso de la aplicación.
+        }
+    }
+
     async function boot() {
         bindChrome();
+        bindUpdatePanel();
         try {
             const res = await fetch('api.php?action=bootstrap', { headers: { Accept: 'application/json' } });
             if (res.status === 401) {
@@ -905,6 +957,7 @@
             S.view = parsed?.view && canView(parsed.view) ? parsed.view : 'cuadrante';
             S.scrollToday = S.month === G.currentMonth();
             render();
+            void checkUpdates();
             if (window.GESTION.user?.mustChange && G.openForcedSetup) G.openForcedSetup();
         } catch (err) {
             $('#view').innerHTML = `<div class="panel" style="max-width:520px;margin:60px auto;">

@@ -6,6 +6,8 @@ ob_start();
 require_once __DIR__ . '/lib/Compat.php';
 require_once __DIR__ . '/lib/Store.php';
 require_once __DIR__ . '/lib/Auth.php';
+require_once __DIR__ . '/lib/Version.php';
+require_once __DIR__ . '/lib/Update.php';
 
 @ini_set('display_errors', '0');
 header('Content-Type: application/json; charset=utf-8');
@@ -194,10 +196,13 @@ try {
     if (in_array($action, ['saveUser', 'deleteUser'], true) && $role !== 'admin') {
         respond(['ok' => false, 'error' => 'Solo los superadministradores pueden gestionar usuarios.'], 403);
     }
+    if ($action === 'applyUpdate' && !$canUnlockUsers) {
+        respond(['ok' => false, 'error' => 'Solo los administradores pueden actualizar la aplicación.'], 403);
+    }
 
     // El rol lector solo consulta: se bloquean las escrituras incluso si se
     // llaman directamente a la API, no solo desde los botones de la interfaz.
-    $lectorAllowed = ['bootstrap', 'logout', 'changeCredentials', 'session'];
+    $lectorAllowed = ['bootstrap', 'logout', 'changeCredentials', 'session', 'checkUpdate'];
     if ((string)($user['role'] ?? '') === 'lector' && !in_array($action, $lectorAllowed, true)) {
         respond(['ok' => false, 'error' => 'Tu cuenta es de solo lectura; no puede modificar datos.'], 403);
     }
@@ -207,7 +212,7 @@ try {
     // no puede editar, limpiar ni volver a autoasignarlo. Ajustes es siempre de
     // solo lectura para este rol, incluso en un mes todavía sin asignar.
     if ((string)($user['role'] ?? '') === 'colaborador') {
-        $collaboratorAllowed = ['bootstrap', 'logout', 'changeCredentials', 'session', 'setCurrentMonth'];
+        $collaboratorAllowed = ['bootstrap', 'logout', 'changeCredentials', 'session', 'setCurrentMonth', 'finalizeMonth', 'checkUpdate'];
         $collaboratorSettingsDenied = ['saveSettings', 'saveHolidays', 'saveNeeds', 'reset'];
         if (in_array($action, $collaboratorSettingsDenied, true)) {
             respond(['ok' => false, 'error' => 'Tu cuenta solo puede consultar los ajustes; no puede modificarlos.'], 403);
@@ -232,8 +237,11 @@ try {
             if (!monthOk($month)) {
                 respond(['ok' => false, 'error' => 'Mes no válido.'], 400);
             }
-            if (Store::monthHasAssignments($db, $month)) {
-                respond(['ok' => false, 'error' => 'El cuadrante de este mes ya está asignado; no puedes modificarlo.'], 403);
+            // Un mes autoasignado por el colaborador sigue abierto mientras esté
+            // marcado como borrador. Al cerrarlo se pierde ese permiso.
+            if (Store::monthHasAssignments($db, $month)
+                && empty($db['settings']['draftMonths'][$month])) {
+                respond(['ok' => false, 'error' => 'El cuadrante de este mes ya está guardado; no puedes modificarlo.'], 403);
             }
         }
     }
@@ -268,6 +276,20 @@ try {
                 (string)($input['password'] ?? '')
             );
             respond(['ok' => true, 'user' => $updated]);
+        }
+
+        case 'checkUpdate': {
+            $local = Version::load(__DIR__ . '/version.xk');
+            respond(Update::check((string)($local['version'] ?? ''), $_SESSION));
+        }
+
+        case 'applyUpdate': {
+            $local = Version::load(__DIR__ . '/version.xk');
+            try {
+                respond(Update::apply((string)($local['version'] ?? '')));
+            } catch (Throwable $ex) {
+                respond(['ok' => false, 'error' => $ex->getMessage()], 502);
+            }
         }
 
         case 'users': {
@@ -381,7 +403,9 @@ try {
                 'authorizedFuels' => $authorizedFuels,
                 'maxVehicleSize' => max(0, min(100, (int)($data['maxVehicleSize'] ?? 0))),
                 'allowsArticulated' => !empty($data['allowsArticulated']),
-                'group' => strtoupper(trim((string)($data['group'] ?? ''))),
+                'turn' => strtoupper(trim((string)($data['turn'] ?? ''))),
+                'primaryGroup' => Store::normaliseGroup($data['primaryGroup'] ?? ''),
+                'secondaryGroups' => Store::normaliseGroups($data['secondaryGroups'] ?? []),
                 'partnerId' => clean($data['partnerId'] ?? '', 32),
             ];
             if ($driver['id'] === '' || $driver['name'] === '') {
@@ -398,8 +422,14 @@ try {
                 $driver['partnerBrokenAt'] = '';
             }
             $driver['inactiveFrom'] = $driver['active'] ? '' : ($driver['inactiveFrom'] !== '' ? $driver['inactiveFrom'] : date('Y-m-d'));
-            if (!array_key_exists('group', $data)) {
-                $driver['group'] = (string)($existing['group'] ?? '');
+            if (!array_key_exists('turn', $data)) {
+                $driver['turn'] = (string)($existing['turn'] ?? '');
+            }
+            if (!array_key_exists('primaryGroup', $data)) {
+                $driver['primaryGroup'] = Store::normaliseGroup($existing['primaryGroup'] ?? '');
+            }
+            if (!array_key_exists('secondaryGroups', $data)) {
+                $driver['secondaryGroups'] = Store::normaliseGroups($existing['secondaryGroups'] ?? []);
             }
             if (!array_key_exists('partnerId', $data)) {
                 $driver['partnerId'] = (string)($existing['partnerId'] ?? '');
@@ -432,7 +462,7 @@ try {
             } else {
                 $db['drivers'][$idx] = $driver;
             }
-            $db = Store::setDriverPairing($db, $driver['id'], $driver['group'], $driver['partnerId']);
+            $db = Store::setDriverPairing($db, $driver['id'], $driver['turn'], $driver['partnerId']);
             Store::normalisePairings($db);
             $store->write($db);
             respond(['ok' => true, 'db' => $db]);
@@ -440,7 +470,7 @@ try {
 
         case 'saveDriverPairing': {
             $driverId = clean($input['driverId'] ?? '', 32);
-            $group = strtoupper(trim((string)($input['group'] ?? '')));
+            $turn = strtoupper(trim((string)($input['turn'] ?? '')));
             $partnerId = clean($input['partnerId'] ?? '', 32);
             $db = $store->load();
             $exists = false;
@@ -467,7 +497,7 @@ try {
                 }
             }
             unset($driver);
-            $db = Store::setDriverPairing($db, $driverId, $group, $partnerId);
+            $db = Store::setDriverPairing($db, $driverId, $turn, $partnerId);
             Store::normalisePairings($db);
             $store->write($db);
             respond(['ok' => true, 'db' => $db]);
@@ -584,6 +614,8 @@ try {
                     'sizeMode' => 'all',
                     'sizeValues' => [],
                     'maxSize' => 0,
+                    'primaryGroup' => '',
+                    'secondaryGroups' => [],
                 ];
                 $idx = count($db['lines']) - 1;
             }
@@ -631,6 +663,8 @@ try {
             $db['lines'][$idx]['sizeMode'] = $sizeMode;
             $db['lines'][$idx]['sizeValues'] = $sizeValues;
             $db['lines'][$idx]['maxSize'] = $maxSize;
+            $db['lines'][$idx]['primaryGroup'] = Store::normaliseGroup($data['primaryGroup'] ?? ($db['lines'][$idx]['primaryGroup'] ?? ''));
+            $db['lines'][$idx]['secondaryGroups'] = Store::normaliseGroups($data['secondaryGroups'] ?? ($db['lines'][$idx]['secondaryGroups'] ?? []));
             $store->write($db);
             respond(['ok' => true, 'line' => $db['lines'][$idx], 'db' => $db]);
         }
@@ -993,12 +1027,35 @@ try {
             respond(['ok' => true, 'db' => $db]);
         }
 
+        case 'finalizeMonth': {
+            // Solo el colaborador que ha preparado el mes cierra su borrador.
+            // El servidor vuelve a comprobar que no queden incidencias críticas.
+            if ((string)($user['role'] ?? '') !== 'colaborador') {
+                respond(['ok' => false, 'error' => 'Acción no permitida.'], 403);
+            }
+            $month = clean($input['month'] ?? '', 7);
+            if (!monthOk($month)) {
+                respond(['ok' => false, 'error' => 'Mes no válido.'], 400);
+            }
+            $db = $store->load();
+            if (empty($db['settings']['draftMonths'][$month])) {
+                respond(['ok' => false, 'error' => 'Este mes no está pendiente de guardar.'], 400);
+            }
+            $issues = Store::criticalIssuesFor($db, $month);
+            if ($issues) {
+                respond(['ok' => false, 'error' => 'Aún quedan incidencias críticas: ' . $issues[0]], 409);
+            }
+            unset($db['settings']['draftMonths'][$month]);
+            $store->write($db);
+            respond(['ok' => true, 'db' => $db]);
+        }
+
         case 'autoAssign': {
             $month = clean($input['month'] ?? '', 7);
             if (!monthOk($month)) {
                 respond(['ok' => false, 'error' => 'Mes no válido.'], 400);
             }
-            $result = $store->autoAssign($month, true);
+            $result = $store->autoAssign($month, true, null, (string)($user['role'] ?? ''));
             respond(['ok' => true, 'db' => $result['db'], 'stats' => $result['stats']]);
         }
 

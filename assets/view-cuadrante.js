@@ -135,6 +135,21 @@
         }).join('');
     }
 
+    function finalizeBannerHtml(totals) {
+        const canFinalize = !!G.isColaborador && totals.high === 0
+            && G.monthHasAssignments(S.month) && G.monthIsDraft(S.month);
+        if (!canFinalize) return '';
+        return `
+        <div class="finalize-banner" role="status">
+            <div class="finalize-icon">${icon('check')}</div>
+            <div class="finalize-text">
+                <b>Cuadrante de ${G.monthLabel(S.month)} listo para guardar</b>
+                <span>Sin incidencias críticas. Puedes seguir retocando el cuadrante: se bloqueará solo cuando pulses «Guardar y bloquear».</span>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" data-act="finalize">${icon('check')} Guardar y bloquear</button>
+        </div>`;
+    }
+
     function renderCuadrante() {
         const stats = G.computeMonth();
         const totals = stats.totals;
@@ -168,7 +183,10 @@
             .concat([...S.db.lines].sort(G.compareLines).map((l) => `<option value="${h(l.code)}" ${S.paletteLine === l.code ? 'selected' : ''}>${h(l.code)} · ${h(l.name)}</option>`))
             .join('');
 
+        const finalizeBanner = finalizeBannerHtml(totals);
+
         return `
+        ${finalizeBanner}
         <div class="kpi-row">
             ${kpiCard('drivers', 'users', fmtNum(active), 'Conductores activos', `${roster.length} en cuadrante`)}
             ${kpiCard('coverage', 'grid', fmtPct(totals.coverage * 100), 'Cobertura del mes', `${fmtNum(totals.assigned)} / ${fmtNum(totals.need)} servicios · ${totals.fullDays}/${days.length} días completos`, totals.coverage >= .995 ? '' : 'warn')}
@@ -391,6 +409,7 @@
             if (!btn) return;
             const act = btn.dataset.act;
             if (act === 'auto') autoAssign();
+            else if (act === 'finalize') finalizeMonth();
             else if (act === 'clear') clearMonth();
             else if (act === 'export') G.exportCuadranteExcel();
             else if (act === 'print') window.print();
@@ -433,6 +452,14 @@
         set('alerts', fmtNum(t.high + t.medium));
         const sub = document.querySelector('[data-kpi="alerts"]')?.parentElement.querySelector('.kpi-sub');
         if (sub) sub.textContent = `${t.high} críticas · ${t.medium} avisos`;
+
+        // La franja de cierre aparece o desaparece en cuanto cambian las
+        // incidencias críticas, sin modal ni recarga que tape el cuadrante.
+        const host = $('#view');
+        const currentBanner = $('.finalize-banner', host);
+        const bannerHtml = finalizeBannerHtml(t);
+        if (bannerHtml && !currentBanner) host.insertAdjacentHTML('afterbegin', bannerHtml);
+        else if (!bannerHtml && currentBanner) currentBanner.remove();
 
         for (const [date, cov] of stats.coverage) {
             const cell = document.querySelector(`[data-cov="${date}"]`);
@@ -495,7 +522,7 @@
                 <span class="tag ${G.holidayFor(date) ? 'bad' : kind === 'lv' ? '' : 'info'}">${G.holidayFor(date)?.name || KIND_LABEL[kind]}</span>
             </div>
             <div class="inspector-tags">
-                <span class="tag ${driver.group === 'A' ? 'info' : driver.group === 'B' ? 'warn' : ''}">${h(G.driverGroupLabel(driver))}</span>
+                <span class="tag ${driver.turn === 'A' ? 'info' : driver.turn === 'B' ? 'warn' : ''}">${h(G.driverTurnLabel(driver))}</span>
                 ${driver.partnerId ? `<span class="tag">Compañero: ${h(G.driverPartnerLabel(driver))}</span>` : ''}
             </div>
             ${absence ? `<div class="inspector-absence">${icon('calendar')} Ausencia registrada: <b>${h(STATUS[absence.type]?.label || absence.type)}</b> del ${h(absence.from)} al ${h(absence.to)}${absence.note ? ' · ' + h(absence.note) : ''}</div>` : ''}
@@ -599,12 +626,14 @@
 
         const rows = codes.map((code, idx) => {
             const v = G.variantFor(code, kind);
-            if (!v) return '';
+            if (!v) return null;
             const ids = cov.codes.get(String(code)) || [];
             const reserve = idx >= cov.need;
             const driver = ids.length ? G.driverById(ids[0]) : null;
             const dup = ids.length > 1;
-            return `<div class="service-row ${ids.length ? '' : 'uncovered'}" ${ids.length === 1 ? `data-edit="${h(ids[0])}|${date}"` : ''}>
+            return {
+                uncovered: ids.length === 0,
+                html: `<div class="service-row ${ids.length ? '' : 'uncovered'}" ${ids.length === 1 ? `data-edit="${h(ids[0])}|${date}"` : ''}>
                 <span class="service-code">T${pad2(code)}</span>
                 <div class="service-main">
                     <b>${ids.length ? h(G.prettyName(driver?.name)) : 'Sin cubrir'}</b>
@@ -613,8 +642,13 @@
                 ${ids.length
                     ? `<span class="tag ${dup ? 'bad' : 'ok'}">${dup ? ids.length + ' asignados' : 'Asignado'}</span>`
                     : `<button type="button" class="btn btn-sm" data-assign-code="${code}">Asignar</button>`}
-            </div>`;
-        }).join('');
+            </div>`,
+            };
+        }).filter(Boolean);
+        // Los servicios sin cubrir van arriba del todo; dentro de cada bloque
+        // se mantiene el orden habitual por código de turno.
+        rows.sort((a, b) => Number(b.uncovered) - Number(a.uncovered));
+        const rowsHtml = rows.map((row) => row.html).join('');
 
         const invalid = [];
         for (const id of G.rosterDrivers().map((d) => String(d.id))) {
@@ -645,7 +679,7 @@
                     </div>
                     ${cov.missing ? `<div class="inspector-absence" style="margin-bottom:12px">${icon('warning')} Faltan ${G.plural(cov.missing, 'servicio', 'servicios')} por cubrir.</div>` : ''}
                     <div class="section-title">Servicios (${codes.length})</div>
-                    <div class="service-list">${rows}</div>
+                    <div class="service-list">${rowsHtml}</div>
                     ${invalid.length ? `<div class="section-title" style="margin-top:16px">Asignaciones no válidas</div><div class="service-list">${invalid.join('')}</div>` : ''}
                 </div>
             </div>
@@ -679,6 +713,12 @@
         const prev = G.getValAt(driverId, prevDate);
         const kind = G.dayKind(date);
         const variant = G.variantFor(code, kind);
+        const shift = G.shiftFor(code);
+        const line = G.lineFor(G.shiftLineFor(shift, kind));
+        const driver = G.driverById(driverId);
+        if (driver && shift && !G.groupsAllow(driver, line)) {
+            return { ok: false, reason: 'Grupo no válido para la línea' };
+        }
         if (G.isCode(prev) && variant) {
             const prevVariant = G.variantFor(prev, G.dayKind(prevDate));
             if (prevVariant) {
@@ -695,7 +735,12 @@
     function openDriverPicker(date, code) {
         const kind = G.dayKind(date);
         const v = G.variantFor(code, kind);
-        const drivers = G.rosterDrivers().sort((a, b) => G.prettyName(a.name).localeCompare(G.prettyName(b.name), 'es'));
+        // Los conductores disponibles van arriba del todo; dentro de cada
+        // bloque se conserva el orden alfabético por nombre.
+        const drivers = G.rosterDrivers()
+            .map((d) => ({ d, av: availability(d.id, date, code) }))
+            .sort((a, b) => Number(b.av.ok) - Number(a.av.ok)
+                || G.prettyName(a.d.name).localeCompare(G.prettyName(b.d.name), 'es'));
         const modal = G.openModal({
             title: `Asignar T${pad2(code)}`,
             subtitle: `${G.prettyDate(date)} · ${v ? `${v.lineLabel || v.line} · ${v.start}–${v.end}` : KIND_LABEL[kind]}`,
@@ -708,15 +753,12 @@
                 const renderList = (query = '') => {
                     const q = norm(query);
                     list.innerHTML = drivers
-                        .filter((d) => !q || norm(`${d.name} ${d.id}`).includes(q))
-                        .map((d) => {
-                            const av = availability(d.id, date, code);
-                            return `<button type="button" class="picker-row" data-pick="${h(d.id)}" ${av.ok ? '' : 'disabled'}>
+                        .filter(({ d }) => !q || norm(`${d.name} ${d.id}`).includes(q))
+                        .map(({ d, av }) => `<button type="button" class="picker-row" data-pick="${h(d.id)}" ${av.ok ? '' : 'disabled'}>
                                 <span class="avatar ${Number(d.id) % 2 ? 'alt' : ''}">${h(G.initials(d.name))}</span>
                                 <span class="person" style="display:block"><span class="person-name">${h(G.prettyName(d.name))}</span><span class="person-meta">IDC ${h(d.id)}</span></span>
                                 <span class="tag ${av.ok ? 'ok' : 'bad'}">${av.ok ? 'Disponible' : h(av.reason)}</span>
-                            </button>`;
-                        }).join('') || `<div class="empty">Sin resultados</div>`;
+                            </button>`).join('') || `<div class="empty">Sin resultados</div>`;
                 };
                 renderList();
                 card.querySelector('#picker-search').addEventListener('input', (e) => renderList(e.target.value));
@@ -737,7 +779,7 @@
 
     async function autoAssign() {
         const ok = await G.confirmDialog('Autoasignar el mes',
-            `Se generará el cuadrante completo de <b>${G.monthLabel(S.month)}</b> respetando ausencias, descansos, parejas fijas y grupos (A de mañana, B de tarde). Cada conductor recibirá los ${G.freeDaysFor(S.month)} días libres del mes; el sobrante se marca como X. Solo se saltará un grupo si no queda otra opción. Se reemplazará lo asignado.`,
+            `Se generará el cuadrante completo de <b>${G.monthLabel(S.month)}</b> respetando ausencias, descansos, parejas fijas y turnos A/B. Cada conductor recibirá los ${G.freeDaysFor(S.month)} días libres del mes; el sobrante se marca como X. Solo se saltará un turno si no queda otra opción. Se reemplazará lo asignado.`,
             { confirm: 'Autoasignar', danger: false });
         if (!ok) return;
         await G.flushPending();
@@ -753,12 +795,32 @@
             const parts = [`${st.generated ?? 0} servicios cuadrados`];
             if (st.reassigned) parts.push(`${st.reassigned} buses reasignados`);
             if (st.paired) parts.push(`${st.paired} parejas juntas`);
-            if (st.crossGroup) parts.push(`${st.crossGroup} cambios de grupo de emergencia`);
+            if (st.crossTurn) parts.push(`${st.crossTurn} cambios de turno de emergencia`);
             if (st.virtual) parts.push(`${st.virtual} jornadas virtuales (X)`);
             if (st.uncovered) parts.push(`${st.uncovered} sin cubrir por falta de bus o autorización`);
             G.toast(parts.join(' · '));
         } catch (err) {
             G.toast('No se pudo autoasignar: ' + err.message, 'bad');
+        }
+    }
+
+    async function finalizeMonth() {
+        const ok = await G.confirmDialog('Guardar cuadrante',
+            `Se guardará y bloqueará el cuadrante de <b>${G.monthLabel(S.month)}</b>. Tu cuenta de colaborador ya no podrá modificarlo.`,
+            { confirm: 'Guardar y bloquear', danger: false });
+        if (!ok) return;
+        try {
+            await G.flushPending();
+            const res = await G.api('finalizeMonth', { month: S.month });
+            S.db = res.db;
+            G.buildIndexes();
+            S.cache = null;
+            S.rev++;
+            G.updatePermissions?.();
+            G.render();
+            G.toast('Cuadrante guardado y bloqueado');
+        } catch (err) {
+            G.toast('No se pudo guardar: ' + err.message, 'bad');
         }
     }
 

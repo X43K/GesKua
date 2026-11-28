@@ -16,13 +16,15 @@
     };
     const roleLabel = (role) => ROLE_LABELS[role] || ROLE_LABELS.editor;
 
-    /* El mes asignado bloquea al colaborador. Esta comprobación se hace en vivo
-       porque el mes puede cambiar, autoasignarse o pintarse sin recargar. */
+    /* El mes asignado bloquea al colaborador, salvo mientras siga siendo un
+       borrador preparado por él. La comprobación se hace en vivo porque el mes
+       puede cambiar, autoasignarse, finalizarse o pintarse sin recargar. */
     const lockedForCollaborator = () => !!user
         && user.role === 'colaborador'
         && !!G.S.db
         && typeof G.monthHasAssignments === 'function'
-        && G.monthHasAssignments(G.S.month);
+        && G.monthHasAssignments(G.S.month)
+        && !G.monthIsDraft(G.S.month);
 
     function updatePermissions() {
         G.isAdmin = user?.role === 'admin';

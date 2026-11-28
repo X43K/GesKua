@@ -45,6 +45,7 @@ $roleLabels = [
     'lector' => 'Lector',
 ];
 $roleLabel = $roleLabels[$currentUser['role']] ?? $roleLabels['editor'];
+$canUnlockUsers = in_array($currentUser['role'], ['admin', 'editor'], true);
 $userInitials = mb_strtoupper(mb_substr($currentUser['username'], 0, 2, 'UTF-8'), 'UTF-8');
 $e = static fn ($v): string => htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $userJson = json_encode($currentUser, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
@@ -131,11 +132,14 @@ $userJson = json_encode($currentUser, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JS
             </button>
         </nav>
         <div class="sidebar-foot">
-            <div class="mini-legend">
-                <span><i class="dot dot-work"></i>Turno</span>
-                <span><i class="dot dot-rest"></i>Descanso</span>
-                <span><i class="dot dot-vac"></i>Vacaciones</span>
-                <span><i class="dot dot-sick"></i>Baja</span>
+            <div class="update-panel" id="update-panel" hidden>
+                <div class="update-head"><svg><use href="#i-download"/></svg><b>Actualización disponible</b></div>
+                <p class="update-version" id="update-version"></p>
+                <p class="update-note">Publicada en GitHub. No se modificarán tus datos.</p>
+                <a class="update-link" id="update-link" href="https://github.com/X43K/GesKua" target="_blank" rel="noopener">Ver en GitHub</a>
+                <?php if ($canUnlockUsers): ?>
+                <button type="button" class="btn btn-primary btn-sm" id="update-apply">Actualizar</button>
+                <?php endif; ?>
             </div>
         </div>
     </aside>

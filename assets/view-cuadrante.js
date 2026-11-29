@@ -184,9 +184,21 @@
             .join('');
 
         const finalizeBanner = finalizeBannerHtml(totals);
+        const archivedBanner = G.isArchivedMonth(S.month)
+            ? `<div class="archived-banner" role="status">
+                ${icon('calendar')}
+                <div>
+                    <b>Cuadrante de ${G.monthLabel(S.month)} cerrado y archivado</b>
+                    <span>${G.isAdmin
+                        ? 'Está guardado en ' + h(G.archiveFileName(S.month)) + '. Solo tú, como superadministrador, puedes modificarlo; ten cuidado.'
+                        : 'Solo el superadministrador puede modificarlo.'}</span>
+                </div>
+            </div>`
+            : '';
 
         return `
         ${finalizeBanner}
+        ${archivedBanner}
         <div class="kpi-row">
             ${kpiCard('drivers', 'users', fmtNum(active), 'Conductores activos', `${roster.length} en cuadrante`)}
             ${kpiCard('coverage', 'grid', fmtPct(totals.coverage * 100), 'Cobertura del mes', `${fmtNum(totals.assigned)} / ${fmtNum(totals.need)} servicios · ${totals.fullDays}/${days.length} días completos`, totals.coverage >= .995 ? '' : 'warn')}

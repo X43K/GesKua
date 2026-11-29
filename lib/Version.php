@@ -5,7 +5,7 @@ declare(strict_types=1);
  * Lee la firma de la aplicación desde version.xk.
  *
  * El archivo tiene dos líneas:
- *   GesKua v.1.261129.1-b26
+ *   GesKua v.1.261129.2-b26
  *   B174M3 // XaeK
  *
  * La primera contiene el nombre y la versión; la segunda, el creador.
@@ -29,7 +29,7 @@ final class Version
         $first = $lines[0] ?? '';
         if ($first !== '') {
             // Acepta números clásicos (0.2.1), bloques diarios compactos
-            // (1.261129.1, 261129) y su extensión con base (1.261129.1-b26).
+            // (1.261129.2, 261129) y su extensión con base (1.261129.2-b26).
             if (preg_match('/^(.*?)\s+v?\.?\s*([0-9][0-9A-Za-z.\-]*)\s*(.*)$/i', $first, $m) === 1) {
                 $info['name'] = trim($m[1]);
                 $suffix = trim($m[3]);
@@ -43,7 +43,7 @@ final class Version
         return $info;
     }
 
-    /** Línea corta para la firma: «GesKua v.1.261129.1-b26». */
+    /** Línea corta para la firma: «GesKua v.1.261129.2-b26». */
     public static function title(array $info): string
     {
         $name = (string)($info['name'] ?? '');

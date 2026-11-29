@@ -18,6 +18,7 @@
 
     const canView = (view) => !!TITLES[view] && (view !== 'usuarios' || !!G.canUnlockUsers);
     G.canView = canView;
+    let monthSeq = 0;
 
     /* ======================================================================
        Cálculo del mes
@@ -332,13 +333,16 @@
     }
     G.setView = setView;
 
-    function setMonth(month) {
+    async function setMonth(month) {
         if (!G.validMonth(month) || month === S.month) return;
         G.flushPending();
+        const token = ++monthSeq;
         S.month = month;
         S.cache = null;
         S.paint = null;
         S.scrollToday = month === G.currentMonth();
+        await G.ensureMonthLoaded(month);
+        if (token !== monthSeq) return;
         render();
         G.saveCurrentMonth();
     }
@@ -808,9 +812,11 @@
             e.stopImmediatePropagation();
             const message = lockedSettings && G.isColaborador
                 ? 'Los ajustes son de solo lectura para tu cuenta.'
-                : (G.isColaborador
-                    ? 'Este mes ya está asignado; no puedes modificarlo.'
-                    : 'Tu cuenta es de solo lectura');
+                : (G.isArchivedMonth?.(S.month)
+                    ? 'Este mes está cerrado y archivado; solo el superadministrador puede modificarlo.'
+                    : (G.isColaborador
+                        ? 'Este mes ya está asignado; no puedes modificarlo.'
+                        : 'Tu cuenta es de solo lectura'));
             G.toast(message, 'bad');
         }, true);
         document.addEventListener('contextmenu', (e) => {
@@ -1012,6 +1018,7 @@
             S.month = G.validMonth(candidate) ? candidate : G.currentMonth();
             S.view = parsed?.view && canView(parsed.view) ? parsed.view : 'cuadrante';
             S.scrollToday = S.month === G.currentMonth();
+            await G.ensureMonthLoaded(S.month);
             render();
             void checkUpdates();
             if (window.GESTION.user?.mustChange && G.openForcedSetup) G.openForcedSetup();

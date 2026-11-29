@@ -183,6 +183,12 @@
         const [y, m] = month.split('-').map(Number);
         return `${MONTHS[m - 1]} de ${y}`;
     };
+    const isArchivedMonth = (month) => !!(G.S.db?.settings?.archivedMonths || {})[month];
+    const archiveFileName = (month) => {
+        if (!validMonth(month)) return '';
+        const [y, m] = month.split('-').map(Number);
+        return `${y}_${m}_${MONTHS[m - 1]}.json`;
+    };
     const weekdayIndex = (date) => new Date(date + 'T12:00:00').getDay();
     const weekdayShort = (date) => DAY_SHORT[weekdayIndex(date)];
     const prettyDate = (date) => {
@@ -662,7 +668,7 @@
     Object.assign(G, {
         h, icon, fmtNum, fmt1, fmtPct, fmtHours, pad2, MONTHS, DAY_SHORT, DAY_LONG, STATUS, STATUS_ABSENCE, absenceTotal, KIND_LABEL,
         normaliseStatusValue, normaliseDb,
-        todayISO, currentMonth, validMonth, monthDays, monthLabel, weekdayIndex, weekdayShort, prettyDate,
+        todayISO, currentMonth, validMonth, monthDays, monthLabel, isArchivedMonth, archiveFileName, weekdayIndex, weekdayShort, prettyDate,
         addDays, rangeDays, prettyName, initials, plural, hhmmToMin, minToHHMM, tint, darken,
         driverById, shiftFor, variantFor, codesFor, lineFor, lineColor, lineRank, compareLines, holidayFor, dayKind, needFor,
         vehicleSubtype, vehicleTypeLabel, vehicleSizeMeters, vehicleFuels, vehicleSizes,
@@ -972,7 +978,7 @@
         // El colaborador viaja con el mes que está consultando: así el servidor
         // bloquea ese mes aunque la preferencia guardada todavía no se haya
         // actualizado tras cambiar de mes.
-        const noMonth = ['login', 'session', 'logout', 'changeCredentials', 'bootstrap', 'setCurrentMonth', 'checkUpdate', 'applyUpdate', 'updateProgress'];
+        const noMonth = ['login', 'session', 'logout', 'changeCredentials', 'bootstrap', 'setCurrentMonth', 'checkUpdate', 'applyUpdate', 'updateProgress', 'getArchivedMonth'];
         const body = G.isColaborador && S.month && !noMonth.includes(action)
             ? { month: S.month, ...payload }
             : payload;
@@ -995,6 +1001,26 @@
         return data;
     }
     G.api = api;
+
+    /* Los meses archivados se bajan solo cuando se abren: bootstrap no envía
+       todo el historial y db.json se mantiene pequeño. */
+    async function ensureMonthLoaded(month) {
+        if (!G.isArchivedMonth(month)) return;
+        S.db.assignments = S.db.assignments || {};
+        S.db.vehicleAssignments = S.db.vehicleAssignments || {};
+        if (S.db.assignments[month]) return;
+        const res = await api('getArchivedMonth', { month });
+        S.db.assignments[month] = res.assignments || {};
+        S.db.vehicleAssignments[month] = res.vehicleAssignments || {};
+        const free = Number(res.settings?.freeDays);
+        if (Number.isFinite(free)) {
+            S.db.settings = S.db.settings || {};
+            S.db.settings.freeDaysByMonth = S.db.settings.freeDaysByMonth || {};
+            S.db.settings.freeDaysByMonth[month] = free;
+        }
+        S.cache = null;
+    }
+    G.ensureMonthLoaded = ensureMonthLoaded;
 
     /* ---------- Toasts, modales y confirmaciones -------------------------- */
 

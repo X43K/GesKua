@@ -18,6 +18,14 @@ final class Store
     private const CSV_KEYS = ['drivers' => 'id', 'vehicles' => 'id', 'shifts' => 'code'];
     /** Grupos 1–4, independientes del turno A/B. */
     public const GROUP_CODES = ['1', '2', '3', '4'];
+    /** Nombres en español para los archivos de los meses cerrados. */
+    private const MONTH_NAMES = [
+        'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+        'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
+    ];
+    /** @var array<string,array<string,mixed>|null> */
+    private static array $archiveCache = [];
+    private static string $archiveDir = '';
 
     private string $seedFile;
     private string $dbFile;
@@ -30,6 +38,8 @@ final class Store
         $this->seedFile = $dir . '/seed.json';
         $this->dbFile = $dir . '/db.json';
         $this->lockFile = $dir . '/db.lock';
+        self::$archiveDir = $dir;
+        self::$archiveCache = [];
     }
 
     public function seed(): array
@@ -57,7 +67,11 @@ final class Store
             }
             $before = $this->db;
             $this->normalise();
-            // Persiste la migración de códigos antiguos sin esperar a otro guardado.
+            // Los meses anteriores al actual se sacan de db.json a su propio
+            // archivo. Así el estado vivo no crece con el historial.
+            $this->archivePastMonths();
+            // Persiste la migración de códigos antiguos y el archivado sin
+            // esperar a otro guardado.
             if ($this->db !== $before) {
                 $this->write($this->db);
             }
@@ -143,6 +157,63 @@ final class Store
             return max(0, min(count(self::monthDays($month)), (int)$override));
         }
         return self::defaultFreeDays($month);
+    }
+
+    public static function validMonth(string $month): bool
+    {
+        return (bool)preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month);
+    }
+
+    /** p. ej. 2026-10 → 2026_10_octubre.json */
+    public static function archiveFileName(string $month): string
+    {
+        if (!self::validMonth($month)) {
+            return '';
+        }
+        [$year, $number] = explode('-', $month);
+        return $year . '_' . (int)$number . '_' . self::MONTH_NAMES[(int)$number - 1] . '.json';
+    }
+
+    private static function archivePath(string $month): string
+    {
+        return self::$archiveDir . '/' . self::archiveFileName($month);
+    }
+
+    /** @return array<string,mixed>|null */
+    private static function readArchiveFile(string $month): ?array
+    {
+        if (!self::validMonth($month) || self::$archiveDir === '') {
+            return null;
+        }
+        if (array_key_exists($month, self::$archiveCache)) {
+            return self::$archiveCache[$month];
+        }
+        $path = self::archivePath($month);
+        if (!is_file($path)) {
+            return self::$archiveCache[$month] = null;
+        }
+        $raw = @file_get_contents($path);
+        $data = $raw === false ? null : json_decode($raw, true);
+        return self::$archiveCache[$month] = is_array($data) ? $data : null;
+    }
+
+    /** Asignaciones vivas o, si el mes ya está archivado, las de su archivo. */
+    public static function assignmentsForMonth(array $db, string $month): array
+    {
+        if (isset($db['assignments'][$month]) && is_array($db['assignments'][$month])) {
+            return $db['assignments'][$month];
+        }
+        $archive = self::readArchiveFile($month);
+        return is_array($archive['assignments'] ?? null) ? $archive['assignments'] : [];
+    }
+
+    public static function vehicleAssignmentsForMonth(array $db, string $month): array
+    {
+        if (isset($db['vehicleAssignments'][$month]) && is_array($db['vehicleAssignments'][$month])) {
+            return $db['vehicleAssignments'][$month];
+        }
+        $archive = self::readArchiveFile($month);
+        return is_array($archive['vehicleAssignments'] ?? null) ? $archive['vehicleAssignments'] : [];
     }
 
     /** Solo conductores activos entran en el cuadrante y en la autoasignación. */
@@ -633,22 +704,133 @@ final class Store
         $this->db = $db;
     }
 
+    /** @return list<string> meses cerrados y guardados en su propio archivo */
+    public function archivedMonths(): array
+    {
+        return array_keys((array)($this->load()['settings']['archivedMonths'] ?? []));
+    }
+
+    public function isArchived(string $month): bool
+    {
+        return self::validMonth($month)
+            && !empty($this->load()['settings']['archivedMonths'][$month]);
+    }
+
+    /** @return array<string,mixed> contenido del archivo de un mes cerrado */
+    public function readArchive(string $month): array
+    {
+        $file = self::archiveFileName($month);
+        $archive = self::readArchiveFile($month) ?? [];
+        return array_merge([
+            'month' => $month,
+            'file' => $file,
+            'archivedAt' => date('c'),
+            'assignments' => [],
+            'vehicleAssignments' => [],
+            'settings' => [],
+        ], $archive);
+    }
+
+    /** Guarda (o reemplaza) el archivo de un mes ya archivado. */
+    public function saveArchive(string $month, array $assignments, array $vehicleAssignments): array
+    {
+        $db = $this->load();
+        $archive = $this->readArchive($month);
+        $payload = array_merge($archive, [
+            'month' => $month,
+            'file' => self::archiveFileName($month),
+            'archivedAt' => $archive['archivedAt'] ?? date('c'),
+            'updatedAt' => date('c'),
+            'assignments' => $assignments,
+            'vehicleAssignments' => $vehicleAssignments,
+            'settings' => ['freeDays' => self::freeDaysFor($db, $month)],
+        ]);
+        $this->writeArchivePayload($month, $payload);
+        return $payload;
+    }
+
+    /** @param array<string,mixed> $payload */
+    private function writeArchivePayload(string $month, array $payload): void
+    {
+        $path = self::archivePath($month);
+        $tmp = $path . '.tmp.' . getmypid();
+        $json = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+        if ($json === false) {
+            throw new RuntimeException('No se pudo serializar el mes archivado.');
+        }
+        if (file_put_contents($tmp, $json) === false) {
+            throw new RuntimeException('No se pudo escribir el mes archivado.');
+        }
+        if (!@rename($tmp, $path)) {
+            @unlink($tmp);
+            throw new RuntimeException('No se pudo guardar el mes archivado.');
+        }
+        self::$archiveCache[$month] = $payload;
+    }
+
+    /** Saca de db.json todos los meses anteriores al actual. */
+    private function archivePastMonths(): void
+    {
+        $current = date('Y-m');
+        $archived = (array)($this->db['settings']['archivedMonths'] ?? []);
+        foreach (array_keys((array)($this->db['assignments'] ?? [])) as $month) {
+            $month = (string)$month;
+            if (!self::validMonth($month) || $month >= $current) {
+                continue;
+            }
+            $existing = self::readArchiveFile($month) ?? [];
+            $payload = [
+                'month' => $month,
+                'file' => self::archiveFileName($month),
+                'archivedAt' => $existing['archivedAt'] ?? date('c'),
+                'updatedAt' => date('c'),
+                'assignments' => array_merge(
+                    (array)($existing['assignments'] ?? []),
+                    (array)($this->db['assignments'][$month] ?? [])
+                ),
+                'vehicleAssignments' => array_merge(
+                    (array)($existing['vehicleAssignments'] ?? []),
+                    (array)($this->db['vehicleAssignments'][$month] ?? [])
+                ),
+                'settings' => ['freeDays' => self::freeDaysFor($this->db, $month)],
+            ];
+            $this->writeArchivePayload($month, $payload);
+            unset(
+                $this->db['assignments'][$month],
+                $this->db['vehicleAssignments'][$month],
+                $this->db['settings']['draftMonths'][$month]
+            );
+            $archived[$month] = true;
+        }
+        ksort($archived);
+        $this->db['settings']['archivedMonths'] = $archived;
+    }
+
     public function reset(?string $month = null): array
     {
         if ($month === null || $month === '') {
+            // Un restablecimiento completo también elimina los archivos de los
+            // meses cerrados: si no, podrían reaparecer al volver a archivar.
+            foreach ($this->archivedMonths() as $archivedMonth) {
+                $path = self::archivePath($archivedMonth);
+                if (is_file($path)) {
+                    @unlink($path);
+                }
+                unset(self::$archiveCache[$archivedMonth]);
+            }
             $seed = $this->seed();
             $this->write($seed);
             // Recarga para que normalise() recalcule las necesidades desde los turnos.
             $this->db = null;
         } else {
             $db = $this->load();
-            if (!isset($db['assignments']) || !is_array($db['assignments'])) {
-                $db['assignments'] = [];
-            }
             // Solo se borran turnos y descansos. Las ausencias se mantienen y
             // sus celdas se reconstruyen desde los registros del mes.
             $keep = [];
-            foreach ((array)($db['assignments'][$month] ?? []) as $key => $value) {
+            $source = $this->isArchived($month)
+                ? (array)($this->readArchive($month)['assignments'] ?? [])
+                : (array)($db['assignments'][$month] ?? []);
+            foreach ($source as $key => $value) {
                 $value = self::normaliseStatusValue((string)$value);
                 if (in_array($value, self::ABSENCE_CODES, true)) {
                     $keep[$key] = $value;
@@ -657,9 +839,16 @@ final class Store
             foreach (self::monthAbsenceCells($db, $month) as $key => $value) {
                 $keep[$key] = $value;
             }
-            $db['assignments'][$month] = $keep;
-            $db['vehicleAssignments'][$month] = [];
-            $this->write($db);
+            if ($this->isArchived($month)) {
+                $this->saveArchive($month, $keep, []);
+            } else {
+                if (!isset($db['assignments']) || !is_array($db['assignments'])) {
+                    $db['assignments'] = [];
+                }
+                $db['assignments'][$month] = $keep;
+                $db['vehicleAssignments'][$month] = [];
+                $this->write($db);
+            }
         }
         return $this->load();
     }
@@ -737,6 +926,15 @@ final class Store
             }
         }
         $db['settings']['draftMonths'] = $drafts;
+        // Meses ya cerrados: viven en su propio archivo, no en db.json.
+        $archived = [];
+        foreach ((array)($db['settings']['archivedMonths'] ?? []) as $month => $flag) {
+            if (self::validMonth((string)$month) && !empty($flag)) {
+                $archived[(string)$month] = true;
+            }
+        }
+        ksort($archived);
+        $db['settings']['archivedMonths'] = $archived;
         $freeDays = [];
         foreach ((array)($db['settings']['freeDaysByMonth'] ?? []) as $month => $value) {
             if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', (string)$month)) {
@@ -1105,7 +1303,7 @@ final class Store
     /** Indica si un mes ya tiene turnos asignados (no solo descansos o ausencias). */
     public static function monthHasAssignments(array $db, string $month): bool
     {
-        foreach ((array)($db['assignments'][$month] ?? []) as $code) {
+        foreach (self::assignmentsForMonth($db, $month) as $code) {
             if (ctype_digit((string)$code)) {
                 return true;
             }
@@ -1131,7 +1329,7 @@ final class Store
             }
         }
         $byDate = [];
-        foreach ((array)($db['assignments'][$month] ?? []) as $key => $code) {
+        foreach (self::assignmentsForMonth($db, $month) as $key => $code) {
             if (!ctype_digit((string)$code)) {
                 continue;
             }
@@ -1725,9 +1923,9 @@ final class Store
         $weeklyRest = max(1, min(168, (int)($db['settings']['exceptionRest'] ?? 48))) * 60;
         $start = new DateTimeImmutable($date);
         $view = array_merge(
-            (array)($db['assignments'][$start->modify('-3 months')->format('Y-m')] ?? []),
-            (array)($db['assignments'][$start->modify('-2 months')->format('Y-m')] ?? []),
-            (array)($db['assignments'][$start->modify('-1 month')->format('Y-m')] ?? []),
+            self::assignmentsForMonth($db, $start->modify('-3 months')->format('Y-m')),
+            self::assignmentsForMonth($db, $start->modify('-2 months')->format('Y-m')),
+            self::assignmentsForMonth($db, $start->modify('-1 month')->format('Y-m')),
             $assignments
         );
         unset($view[$driverId . '|' . $date]);
@@ -1765,8 +1963,8 @@ final class Store
      */
     public static function resolveAssignmentChanges(array $db, string $month, array $changes): array
     {
-        $assignments = (array)($db['assignments'][$month] ?? []);
-        $vehicleAssignments = (array)($db['vehicleAssignments'][$month] ?? []);
+        $assignments = self::assignmentsForMonth($db, $month);
+        $vehicleAssignments = self::vehicleAssignmentsForMonth($db, $month);
         $ctx = self::vehicleContext($db);
         $drivers = [];
         foreach ($db['drivers'] ?? [] as $driver) {
@@ -2312,14 +2510,15 @@ final class Store
         }
         $ctx = self::vehicleContext($db);
 
-        $result = $overwrite ? [] : (array)($db['assignments'][$month] ?? []);
-        $vehicleResult = $overwrite ? [] : (array)($db['vehicleAssignments'][$month] ?? []);
+        $result = $overwrite ? [] : self::assignmentsForMonth($db, $month);
+        $vehicleResult = $overwrite ? [] : self::vehicleAssignmentsForMonth($db, $month);
         // Historial de los dos meses anteriores: permite medir rachas y descansos
-        // que empiezan antes del día 1 del mes que se está generando.
+        // que empiezan antes del día 1 del mes que se está generando. Si ya están
+        // archivados, se leen de sus archivos sin inflar db.json.
         $start = new DateTimeImmutable($month . '-01');
         $history = array_merge(
-            (array)($db['assignments'][$start->modify('-2 months')->format('Y-m')] ?? []),
-            (array)($db['assignments'][$start->modify('-1 month')->format('Y-m')] ?? [])
+            self::assignmentsForMonth($db, $start->modify('-2 months')->format('Y-m')),
+            self::assignmentsForMonth($db, $start->modify('-1 month')->format('Y-m'))
         );
         $driversById = [];
         foreach ($drivers as $drv) {
@@ -3681,16 +3880,22 @@ final class Store
         }
         $virtual = $finalX;
 
-        $db['assignments'][$month] = $result;
-        $db['vehicleAssignments'][$month] = $vehicleResult;
-        // El colaborador puede retocar el resultado: el mes queda como borrador
-        // hasta que confirme explícitamente el guardado desde la franja superior.
-        if ($actorRole === 'colaborador') {
-            $db['settings']['draftMonths'][$month] = true;
-        } else {
+        if ($this->isArchived($month)) {
+            // Un mes cerrado se reescribe en su archivo; db.json no se toca.
             unset($db['settings']['draftMonths'][$month]);
+            $this->saveArchive($month, $result, $vehicleResult);
+        } else {
+            $db['assignments'][$month] = $result;
+            $db['vehicleAssignments'][$month] = $vehicleResult;
+            // El colaborador puede retocar el resultado: el mes queda como borrador
+            // hasta que confirme explícitamente el guardado desde la franja superior.
+            if ($actorRole === 'colaborador') {
+                $db['settings']['draftMonths'][$month] = true;
+            } else {
+                unset($db['settings']['draftMonths'][$month]);
+            }
+            $this->write($db);
         }
-        $this->write($db);
         return [
             'db' => $db,
             'stats' => [

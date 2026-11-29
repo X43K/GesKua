@@ -25,6 +25,11 @@
         && typeof G.monthHasAssignments === 'function'
         && G.monthHasAssignments(G.S.month)
         && !G.monthIsDraft(G.S.month);
+    /* Un mes cerrado y archivado es intocable salvo para el superadministrador. */
+    const lockedForArchived = () => !!user
+        && user.role !== 'admin'
+        && typeof G.isArchivedMonth === 'function'
+        && G.isArchivedMonth(G.S.month);
 
     function updatePermissions() {
         G.isAdmin = user?.role === 'admin';
@@ -40,6 +45,7 @@
         document.body.classList.toggle('role-collaborator', !!G.isColaborador);
         document.body.classList.toggle('role-not-admin', !G.isAdmin);
         document.body.classList.toggle('role-locked', lockedForCollaborator());
+        document.body.classList.toggle('role-archived', lockedForArchived());
         updateChip();
     }
 
@@ -230,7 +236,7 @@
     G.user = user;
     Object.defineProperty(G, 'canEdit', {
         configurable: true,
-        get: () => !!user && !G.isReader && !lockedForCollaborator(),
+        get: () => !!user && !G.isReader && !lockedForCollaborator() && !lockedForArchived(),
     });
     // Ajustes es consulta para lectores. Los colaboradores pueden fijar los
     // días libres del mes que preparan, pero no tocar reglas, festivos ni

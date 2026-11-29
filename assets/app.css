@@ -1597,6 +1597,45 @@ body.role-locked tr.row-click,
 body.role-lector .fleet-card,
 body.role-locked .fleet-card { cursor: default !important; }
 
+/* Los meses cerrados y archivados son de solo lectura salvo para el superadmin. */
+body.role-archived [data-act="undo"],
+body.role-archived [data-act="auto"],
+body.role-archived [data-act="clear"],
+body.role-archived [data-paint-code],
+body.role-archived [data-paint-status],
+body.role-archived [data-paint-erase],
+body.role-archived [data-paint-exit],
+body.role-archived [data-import-schedule],
+body.role-archived [data-reset-month],
+body.role-archived [data-save-free-days],
+body.role-archived .cell { cursor: default !important; }
+body.role-archived [data-act="undo"],
+body.role-archived [data-act="auto"],
+body.role-archived [data-act="clear"],
+body.role-archived [data-import-schedule],
+body.role-archived [data-reset-month],
+body.role-archived [data-save-free-days],
+body.role-archived [data-paint-code],
+body.role-archived [data-paint-status],
+body.role-archived [data-paint-erase],
+body.role-archived [data-paint-exit] { display: none !important; }
+
+.archived-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: 12px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: rgba(56, 189, 248, .10);
+    border: 1px solid rgba(56, 189, 248, .32);
+    color: #bae6fd;
+    font-size: 12px;
+}
+.archived-banner svg { flex: 0 0 auto; width: 16px; height: 16px; margin-top: 1px; }
+.archived-banner b { display: block; font-size: 13px; color: #e0f2fe; margin-bottom: 3px; }
+.archived-banner span { display: block; line-height: 1.5; }
+
 /* Restaurar datos es exclusivo del superadministrador. */
 body.role-not-admin [data-reset-month],
 body.role-not-admin [data-reset-all] { display: none !important; }

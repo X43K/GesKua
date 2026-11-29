@@ -126,6 +126,59 @@ function findIndex(array $rows, callable $fn): ?int
     return null;
 }
 
+/** Prepara un mes para escribir: si está archivado, usa su archivo. */
+function monthTarget(Store $store, string $month): array
+{
+    $db = $store->load();
+    if (!$store->isArchived($month)) {
+        return [$db, false];
+    }
+    $archive = $store->readArchive($month);
+    $db['assignments'][$month] = (array)($archive['assignments'] ?? []);
+    $db['vehicleAssignments'][$month] = (array)($archive['vehicleAssignments'] ?? []);
+    return [$db, true];
+}
+
+/** Guarda el resultado en db.json o en el archivo del mes cerrado. */
+function persistMonth(Store $store, array $db, string $month, bool $archived, array $assignments, array $vehicleAssignments): void
+{
+    if ($archived) {
+        $store->saveArchive($month, $assignments, $vehicleAssignments);
+        return;
+    }
+    $db['assignments'][$month] = $assignments;
+    $db['vehicleAssignments'][$month] = $vehicleAssignments;
+    $store->write($db);
+}
+
+/** Incluye un mes archivado en la respuesta para que el cliente siga viéndolo. */
+function attachArchivedMonth(Store $store, array $db, string $month): array
+{
+    if (!$store->isArchived($month)) {
+        return $db;
+    }
+    $archive = $store->readArchive($month);
+    $db['assignments'][$month] = (array)($archive['assignments'] ?? []);
+    $db['vehicleAssignments'][$month] = (array)($archive['vehicleAssignments'] ?? []);
+    return $db;
+}
+
+/** ¿Alguna ausencia toca un mes ya archivado? */
+function rangeTouchesArchived(Store $store, string $from, string $to): bool
+{
+    $fromMonth = substr($from, 0, 7);
+    $toMonth = substr($to, 0, 7);
+    if ($fromMonth === '' || $toMonth === '' || $fromMonth > $toMonth) {
+        return false;
+    }
+    foreach ($store->archivedMonths() as $month) {
+        if ($month >= $fromMonth && $month <= $toMonth) {
+            return true;
+        }
+    }
+    return false;
+}
+
 try {
     $store = new Store(__DIR__ . '/data');
     $auth = new Auth(__DIR__ . '/data');
@@ -199,13 +252,21 @@ try {
     if ($action === 'reset' && $role !== 'admin') {
         respond(['ok' => false, 'error' => 'Solo el superadministrador puede restaurar datos.'], 403);
     }
+    // Los meses cerrados y archivados solo los puede tocar un superadministrador.
+    $archivedWriteActions = ['saveAssignments', 'importSchedule', 'autoAssign', 'finalizeMonth', 'reset', 'saveFreeDays'];
+    if (in_array($action, $archivedWriteActions, true) && $role !== 'admin') {
+        $month = clean($input['month'] ?? '', 7);
+        if (monthOk($month) && $store->isArchived($month)) {
+            respond(['ok' => false, 'error' => 'Este mes está cerrado y archivado; solo el superadministrador puede modificarlo.'], 403);
+        }
+    }
     if (in_array($action, ['applyUpdate', 'updateProgress'], true) && !$canUnlockUsers) {
         respond(['ok' => false, 'error' => 'Solo los administradores pueden actualizar la aplicación.'], 403);
     }
 
     // El rol lector solo consulta: se bloquean las escrituras incluso si se
     // llaman directamente a la API, no solo desde los botones de la interfaz.
-    $lectorAllowed = ['bootstrap', 'logout', 'changeCredentials', 'session', 'checkUpdate'];
+    $lectorAllowed = ['bootstrap', 'logout', 'changeCredentials', 'session', 'checkUpdate', 'getArchivedMonth'];
     if ((string)($user['role'] ?? '') === 'lector' && !in_array($action, $lectorAllowed, true)) {
         respond(['ok' => false, 'error' => 'Tu cuenta es de solo lectura; no puede modificar datos.'], 403);
     }
@@ -215,7 +276,7 @@ try {
     // no puede editar, limpiar ni volver a autoasignarlo. Ajustes es siempre de
     // solo lectura para este rol, incluso en un mes todavía sin asignar.
     if ((string)($user['role'] ?? '') === 'colaborador') {
-        $collaboratorAllowed = ['bootstrap', 'logout', 'changeCredentials', 'session', 'setCurrentMonth', 'finalizeMonth', 'checkUpdate'];
+        $collaboratorAllowed = ['bootstrap', 'logout', 'changeCredentials', 'session', 'setCurrentMonth', 'finalizeMonth', 'checkUpdate', 'getArchivedMonth'];
         $collaboratorSettingsDenied = ['saveSettings', 'saveHolidays', 'saveNeeds', 'reset'];
         if (in_array($action, $collaboratorSettingsDenied, true)) {
             respond(['ok' => false, 'error' => 'Tu cuenta solo puede consultar los ajustes; no puede modificarlos.'], 403);
@@ -286,6 +347,22 @@ try {
             respond(Update::check((string)($local['version'] ?? ''), $_SESSION));
         }
 
+        case 'getArchivedMonth': {
+            $month = clean($input['month'] ?? '', 7);
+            if (!monthOk($month) || !$store->isArchived($month)) {
+                respond(['ok' => false, 'error' => 'Mes archivado no encontrado.'], 404);
+            }
+            $archive = $store->readArchive($month);
+            respond([
+                'ok' => true,
+                'month' => $month,
+                'file' => $archive['file'] ?? Store::archiveFileName($month),
+                'assignments' => (array)($archive['assignments'] ?? []),
+                'vehicleAssignments' => (array)($archive['vehicleAssignments'] ?? []),
+                'settings' => (array)($archive['settings'] ?? []),
+            ]);
+        }
+
         case 'updateProgress': {
             respond(Update::progress(clean($input['job'] ?? '', 64)));
         }
@@ -336,11 +413,10 @@ try {
             if (count($changes) > 20000) {
                 respond(['ok' => false, 'error' => 'Demasiados cambios en una sola petición.'], 400);
             }
-            $db = $store->load();
+            [$db, $archived] = monthTarget($store, $month);
             $result = Store::resolveAssignmentChanges($db, $month, $changes);
-            $db['assignments'][$month] = $result['assignments'];
-            $db['vehicleAssignments'][$month] = $result['vehicleAssignments'];
-            $store->write($db);
+            persistMonth($store, $db, $month, $archived, $result['assignments'], $result['vehicleAssignments']);
+            $db = attachArchivedMonth($store, $db, $month);
             respond([
                 'ok' => true,
                 'saved' => $result['saved'],
@@ -359,11 +435,9 @@ try {
             if (count($changes) > 20000) {
                 respond(['ok' => false, 'error' => 'Demasiados cambios en una sola petición.'], 400);
             }
-            $db = $store->load();
+            [$db, $archived] = monthTarget($store, $month);
             $result = Store::resolveAssignmentChanges($db, $month, $changes);
-            $db['assignments'][$month] = $result['assignments'];
-            $db['vehicleAssignments'][$month] = $result['vehicleAssignments'];
-            $store->write($db);
+            persistMonth($store, $db, $month, $archived, $result['assignments'], $result['vehicleAssignments']);
             respond([
                 'ok' => true,
                 'saved' => $result['saved'],
@@ -1009,6 +1083,13 @@ try {
                     $freeDays[(string)$month] = max(0, min(count(Store::monthDays((string)$month)), (int)$value));
                 }
             }
+            if ($role !== 'admin') {
+                foreach (array_keys($freeDays) as $savedMonth) {
+                    if ($store->isArchived((string)$savedMonth)) {
+                        unset($freeDays[$savedMonth]);
+                    }
+                }
+            }
             $db['settings']['freeDaysByMonth'] = $freeDays;
             $store->write($db);
             respond(['ok' => true, 'db' => $db]);
@@ -1026,6 +1107,9 @@ try {
             $type = Store::normaliseStatusValue(clean($data['type'] ?? 'VA', 2));
             if ($driverId === '' || !dateOk($from) || !dateOk($to) || $to < $from || !in_array($type, Store::ABSENCE_CODES, true)) {
                 respond(['ok' => false, 'error' => 'Datos de la ausencia incorrectos.'], 400);
+            }
+            if ($role !== 'admin' && rangeTouchesArchived($store, $from, $to)) {
+                respond(['ok' => false, 'error' => 'El mes está cerrado y archivado; solo el superadministrador puede modificarlo.'], 403);
             }
             $id = clean($data['id'] ?? '', 40) ?: ('abs-' . bin2hex(random_bytes(4)));
             $absence = [
@@ -1049,6 +1133,14 @@ try {
         case 'deleteAbsence': {
             $id = clean($input['id'] ?? '', 40);
             $db = $store->load();
+            if ($role !== 'admin') {
+                foreach ((array)($db['absences'] ?? []) as $absence) {
+                    if ((string)($absence['id'] ?? '') === $id
+                        && rangeTouchesArchived($store, (string)($absence['from'] ?? ''), (string)($absence['to'] ?? ''))) {
+                        respond(['ok' => false, 'error' => 'El mes está cerrado y archivado; solo el superadministrador puede modificarlo.'], 403);
+                    }
+                }
+            }
             $db['absences'] = array_values(array_filter($db['absences'], static fn($a) => (string)$a['id'] !== $id));
             $store->write($db);
             respond(['ok' => true, 'db' => $db]);
@@ -1083,7 +1175,8 @@ try {
                 respond(['ok' => false, 'error' => 'Mes no válido.'], 400);
             }
             $result = $store->autoAssign($month, true, null, (string)($user['role'] ?? ''));
-            respond(['ok' => true, 'db' => $result['db'], 'stats' => $result['stats']]);
+            $db = attachArchivedMonth($store, $result['db'], $month);
+            respond(['ok' => true, 'db' => $db, 'stats' => $result['stats']]);
         }
 
         case 'reset': {
@@ -1092,6 +1185,9 @@ try {
             }
             $month = clean($input['month'] ?? '', 7);
             $db = $store->reset($month !== '' && monthOk($month) ? $month : null);
+            if ($month !== '' && monthOk($month)) {
+                $db = attachArchivedMonth($store, $db, $month);
+            }
             respond(['ok' => true, 'db' => $db]);
         }
 

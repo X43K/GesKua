@@ -63,7 +63,7 @@ final class Update
         return is_string($body) && $body !== '' ? $body : null;
     }
 
-    /** Extrae «1.261129.1-b26» de la primera línea de version.xk. */
+    /** Extrae «1.261129.2-b26» de la primera línea de version.xk. */
     private static function parseVersionLine(string $raw): string
     {
         foreach (preg_split('/\R/', $raw) ?: [] as $line) {

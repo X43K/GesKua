@@ -105,22 +105,22 @@ usuario y la contraseña antes de permitir cualquier otra operación.
 
 Hay cuatro roles:
 
-- **Superadministrador** (`admin`): acceso completo, incluida la sección
+- **Superadministrador**: acceso completo, incluida la sección
   **Usuarios** para crear, editar y eliminar cuentas. También puede subir el
   Excel del cuadrante.
-- **Administrador** (`editor`): acceso al cuadrante, personal, flota, turnos,
+- **Administrador**: acceso al cuadrante, personal, flota, turnos,
   resumen y ajustes. Ve la sección **Usuarios** únicamente para desbloquear
   cuentas: no puede crear, editar ni eliminar usuarios. También puede subir el
   Excel del cuadrante y cambiar su propia contraseña desde el menú de usuario de
   la barra superior.
-- **Colaborador** (`colaborador`): puede preparar **Personal**, **Flota**,
+- **Colaborador**: puede preparar **Personal**, **Flota**,
   **Turnos** y ausencias, y autoasignar un mes mientras todavía no tenga turnos
   asignados. En cuanto el mes tiene un cuadrante generado queda en solo lectura
   para ese mes: no puede editarlo, limpiarlo ni volver a autoasignarlo. Puede
   cambiar a otro mes vacío y repetir el proceso. Accede a **Ajustes** solo para
   consultar: no puede cambiar reglas, festivos ni restaurar datos. No ve la
   sección **Usuarios** y no puede importar el cuadrante, aunque sí descargarlo.
-- **Lector** (`lector`): solo consulta cuadrante, personal, flota, turnos,
+- **Lector**: solo consulta cuadrante, personal, flota, turnos,
   resumen y ajustes. No ve botones de edición ni de subida de Excel, no puede
   modificar ningún dato (ni siquiera llamando a la API directamente) y
   únicamente puede cambiar su propia contraseña desde el menú de usuario. Puede

@@ -969,6 +969,21 @@ try {
             respond(['ok' => true, 'db' => $db]);
         }
 
+        // Los colaboradores pueden fijar los días libres del mes que están
+        // preparando. Es el único ajuste que pueden cambiar: reglas, festivos
+        // y restauraciones siguen reservados a los administradores.
+        case 'saveFreeDays': {
+            $month = clean($input['month'] ?? '', 7);
+            if (!monthOk($month)) {
+                respond(['ok' => false, 'error' => 'Mes no válido.'], 400);
+            }
+            $value = max(0, min(count(Store::monthDays($month)), (int)($input['freeDays'] ?? 0)));
+            $db = $store->load();
+            $db['settings']['freeDaysByMonth'][$month] = $value;
+            $store->write($db);
+            respond(['ok' => true, 'db' => $db]);
+        }
+
         case 'saveSettings': {
             $data = $input['settings'] ?? null;
             if (!is_array($data)) {

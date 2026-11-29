@@ -231,8 +231,9 @@
         configurable: true,
         get: () => !!user && !G.isReader && !lockedForCollaborator(),
     });
-    // Ajustes es consulta para lectores y colaboradores; a estos últimos no se
-    // les permite tocar reglas, festivos ni restauraciones aunque el mes esté vacío.
+    // Ajustes es consulta para lectores. Los colaboradores pueden fijar los
+    // días libres del mes que preparan, pero no tocar reglas, festivos ni
+    // restauraciones aunque el mes esté vacío.
     Object.defineProperty(G, 'canEditSettings', {
         configurable: true,
         get: () => !!user && !G.isReader && !G.isColaborador,

@@ -239,15 +239,16 @@
         <div class="two-col">
             <section class="panel">
                 <div class="panel-head"><div><h3>Necesidades diarias</h3><p>Calculadas desde los turnos que existen</p></div>
-                    <div class="panel-actions"><span class="tag info">${G.canEditSettings === false ? 'Solo lectura' : 'Días libres editables'}</span></div></div>
+                    <div class="panel-actions"><span class="tag info">${G.canEdit === false ? 'Solo lectura' : 'Días libres editables'}</span></div></div>
                 <div class="modal-body">
                     <div class="form-grid">
                         <div class="field"><label>Laborables</label><input type="number" id="need-lv" value="${Number(needs.lv) || 0}" readonly></div>
                         <div class="field"><label>Sábados</label><input type="number" id="need-sab" value="${Number(needs.sab) || 0}" readonly></div>
                         <div class="field"><label>Domingos y festivos</label><input type="number" id="need-dom" value="${Number(needs.dom) || 0}" readonly></div>
-                        <div class="field"><label>Días libres en ${G.monthLabel(S.month)}</label><input type="number" id="set-free-days" min="0" max="${plan.days}" value="${freeDays}" ${G.canEditSettings === false ? 'readonly' : ''}></div>
+                        <div class="field"><label>Días libres en ${G.monthLabel(S.month)}</label><input type="number" id="set-free-days" min="0" max="${plan.days}" value="${freeDays}" ${G.canEdit === false ? 'readonly' : ''}></div>
                     </div>
                     <p class="field-hint" style="margin-top:8px">Se actualizan solas al crear, editar o eliminar turnos. Un turno cuenta para un tipo de día si tiene horario de ese tipo. Los días libres se fijan por mes: por defecto ${G.defaultFreeDays(S.month)} en ${G.monthLabel(S.month)} <code>(( ${plan.days} × 8 h ) − 166 h) / 8 h</code>, redondeado al más cercano.</p>
+                    ${G.isColaborador && G.canEdit !== false ? '<div style="margin-top:10px"><button type="button" class="btn btn-sm" data-save-free-days>Guardar días libres</button></div>' : ''}
                     <div class="rule-note" style="margin-top:10px">
                         <b>Plan de ${G.monthLabel(S.month)}</b>
                         <p>${plan.days} días − ${plan.free} libres = <b>${plan.workDays} días de trabajo</b>. Con ${fmtNum(plan.shifts)} turnos por cubrir hacen falta <b>${fmtNum(plan.drivers)} conductores</b> (<code>ceil(${fmtNum(plan.shifts)} / ${plan.workDays || 1})</code>). La capacidad es ${fmtNum(plan.capacity)} jornadas, por lo que quedan <b>${fmtNum(plan.x)} jornadas X</b> (${plan.x ? 'se marcan como jornada sin turno' : 'sin jornadas virtuales'}).</p>
@@ -347,6 +348,23 @@
             if (act) {
                 if (act.dataset.act === 'export') G.exportCsv();
                 else if (act.dataset.act === 'print') window.print();
+                return;
+            }
+
+            if (e.target.closest('[data-save-free-days]')) {
+                const raw = Number($('#set-free-days').value);
+                const value = Math.max(0, Math.min(
+                    G.monthDays(S.month).length,
+                    Number.isFinite(raw) ? Math.trunc(raw) : G.defaultFreeDays(S.month)
+                ));
+                try {
+                    const res = await G.api('saveFreeDays', { month: S.month, freeDays: value });
+                    S.db.settings = res.db.settings;
+                    S.cache = null;
+                    S.rev++;
+                    G.render();
+                    G.toast('Días libres actualizados');
+                } catch (err) { G.toast('No se pudo guardar: ' + err.message, 'bad'); }
                 return;
             }
 

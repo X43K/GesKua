@@ -1587,7 +1587,11 @@ body.role-locked tr.row-click,
 body.role-lector .fleet-card,
 body.role-locked .fleet-card { cursor: default !important; }
 
-/* Ajustes es de solo lectura para el colaborador desde el primer momento. */
+/* Los días libres los puede fijar el colaborador mientras prepara el mes. */
+body.role-lector [data-save-free-days],
+body.role-locked [data-save-free-days] { display: none !important; }
+
+/* El resto de Ajustes es de solo lectura para el colaborador. */
 body.role-collaborator [data-add-holiday],
 body.role-collaborator [data-del-holiday],
 body.role-collaborator [data-save-settings],

@@ -328,7 +328,7 @@
                     </div>
                 </div>
             </section>
-            ${G.canEditSettings === false ? '' : `<section class="panel">
+            ${G.isAdmin !== true ? '' : `<section class="panel">
                 <div class="panel-head"><div><h3>Restablecer</h3><p>Operaciones destructivas sobre los datos</p></div></div>
                 <div class="modal-body">
                     <p class="field-hint" style="margin-bottom:10px">La limpieza del mes conserva la plantilla, la flota, los turnos, los festivos y las ausencias. La restauración completa vuelve a la plantilla vacía.</p>
@@ -339,6 +339,43 @@
                 </div>
             </section>`}
         </div>`;
+    }
+
+    /** Último paso: contraseña del superadministrador antes de destruir datos. */
+    function confirmSuperReset(title, warning) {
+        return new Promise((resolve) => {
+            let done = false;
+            const finish = (value) => { if (!done) { done = true; resolve(value); } };
+            G.openModal({
+                title,
+                subtitle: 'Confirmación final del superadministrador',
+                body: `<div class="reset-confirm">
+                    <p class="reset-warning">${warning}</p>
+                    <p class="field-hint">Se perderán todos los datos. Esta operación no se puede deshacer.</p>
+                    <div class="field" style="margin-top:10px">
+                        <label>Contraseña del superadministrador</label>
+                        <input type="password" id="reset-password" autocomplete="current-password" placeholder="Contraseña actual">
+                    </div>
+                </div>`,
+                footer: `<span class="spacer"></span>
+                    <button type="button" class="btn" data-cancel>Cancelar</button>
+                    <button type="button" class="btn btn-danger" data-confirm>Confirmar</button>`,
+                onClose: () => finish(null),
+                onMount: (card, close) => {
+                    const input = card.querySelector('#reset-password');
+                    card.querySelector('[data-cancel]').addEventListener('click', () => { finish(null); close(); });
+                    card.querySelector('[data-confirm]').addEventListener('click', () => {
+                        const value = input.value;
+                        if (!value) { G.toast('Introduce la contraseña.', 'bad'); input.focus(); return; }
+                        finish(value);
+                        close();
+                    });
+                    input.addEventListener('keydown', (ev) => {
+                        if (ev.key === 'Enter') { ev.preventDefault(); card.querySelector('[data-confirm]').click(); }
+                    });
+                },
+            });
+        });
     }
 
     function bindAjustes() {
@@ -437,9 +474,14 @@
                     `Se borrarán los turnos y descansos de <b>${G.monthLabel(S.month)}</b>. Las ausencias (VA, BA, AP, P, HS y R) se conservan.`,
                     { confirm: 'Limpiar mes', danger: true });
                 if (!ok) return;
+                const password = await confirmSuperReset(
+                    'Confirmar limpieza del mes',
+                    `Se borrarán los turnos y descansos de <b>${G.monthLabel(S.month)}</b>. Las ausencias (VA, BA, AP, P, HS y R) se conservan.`
+                );
+                if (password === null) return;
                 try {
                     await G.flushPending();
-                    const res = await G.api('reset', { month: S.month });
+                    const res = await G.api('reset', { month: S.month, password });
                     S.db = res.db;
                     G.buildIndexes();
                     S.pending.clear();
@@ -456,9 +498,14 @@
                     'Se descartarán todos los cambios y se volverá a la plantilla vacía: sin conductores, turnos, líneas ni vehículos.',
                     { confirm: 'Restaurar plantilla', danger: true });
                 if (!ok) return;
+                const password = await confirmSuperReset(
+                    'Confirmar restauración',
+                    'Se borrarán conductores, vehículos, turnos, líneas, ausencias y asignaciones.'
+                );
+                if (password === null) return;
                 try {
                     await G.flushPending();
-                    const res = await G.api('reset', {});
+                    const res = await G.api('reset', { password });
                     S.db = res.db;
                     G.buildIndexes();
                     S.pending.clear();

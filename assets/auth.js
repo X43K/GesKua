@@ -38,6 +38,7 @@
         G.canUnlockUsers = !!user && (G.isAdmin === true || G.isEditor === true);
         document.body.classList.toggle('role-lector', !!G.isReader);
         document.body.classList.toggle('role-collaborator', !!G.isColaborador);
+        document.body.classList.toggle('role-not-admin', !G.isAdmin);
         document.body.classList.toggle('role-locked', lockedForCollaborator());
         updateChip();
     }

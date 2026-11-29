@@ -196,6 +196,9 @@ try {
     if (in_array($action, ['saveUser', 'deleteUser'], true) && $role !== 'admin') {
         respond(['ok' => false, 'error' => 'Solo los superadministradores pueden gestionar usuarios.'], 403);
     }
+    if ($action === 'reset' && $role !== 'admin') {
+        respond(['ok' => false, 'error' => 'Solo el superadministrador puede restaurar datos.'], 403);
+    }
     if (in_array($action, ['applyUpdate', 'updateProgress'], true) && !$canUnlockUsers) {
         respond(['ok' => false, 'error' => 'Solo los administradores pueden actualizar la aplicación.'], 403);
     }
@@ -1084,6 +1087,9 @@ try {
         }
 
         case 'reset': {
+            if (!$auth->verifyPassword((string)$user['id'], (string)($input['password'] ?? ''))) {
+                respond(['ok' => false, 'error' => 'La contraseña del superadministrador no es correcta.'], 403);
+            }
             $month = clean($input['month'] ?? '', 7);
             $db = $store->reset($month !== '' && monthOk($month) ? $month : null);
             respond(['ok' => true, 'db' => $db]);

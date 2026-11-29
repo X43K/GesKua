@@ -104,8 +104,8 @@
         <section class="panel" style="margin-top:13px">
             <div class="panel-head"><div><h3>Roles y permisos</h3><p>Qué puede hacer cada tipo de cuenta</p></div></div>
             <div class="modal-body"><div class="role-info">
-                <div><span class="tag ok">Superadministrador</span><p>Acceso completo: cuadrante, personal, flota, turnos, resumen, ajustes y gestión de usuarios. Puede crear, editar y eliminar cuentas.</p></div>
-                <div><span class="tag line">Administrador</span><p>Acceso completo a cuadrante, personal, flota, turnos, resumen y ajustes. Ve Usuarios solo para desbloquear cuentas: no puede crear, editar ni eliminar usuarios. También puede cambiar su propia contraseña desde el menú de usuario.</p></div>
+                <div><span class="tag ok">Superadministrador</span><p>Acceso completo: cuadrante, personal, flota, turnos, resumen, ajustes y gestión de usuarios. Puede crear, editar y eliminar cuentas, y restaurar datos tras confirmar su contraseña.</p></div>
+                <div><span class="tag line">Administrador</span><p>Acceso completo a cuadrante, personal, flota, turnos, resumen y ajustes, excepto restaurar datos. Ve Usuarios solo para desbloquear cuentas: no puede crear, editar ni eliminar usuarios. También puede cambiar su propia contraseña desde el menú de usuario.</p></div>
                 <div><span class="tag warn">Colaborador</span><p>Puede preparar personal, flota, turnos y ausencias, y autoasignar el mes mientras no tenga turnos asignados. En Ajustes puede cambiar los días libres del mes que prepara; el resto (reglas, festivos y restauraciones) es solo lectura. Una vez generado ese cuadrante, no puede editarlo, limpiarlo ni autoasignarlo de nuevo. No ve la sección de usuarios. Puede cambiar a otro mes vacío.</p></div>
                 <div><span class="tag">Lector</span><p>Solo consulta cuadrante, personal, flota, turnos, resumen y ajustes. No ve botones de edición ni de subida de Excel y no puede modificar datos; únicamente puede cambiar su propia contraseña desde el menú de usuario.</p></div>
             </div>

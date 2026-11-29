@@ -787,6 +787,13 @@
             '[data-reset-month]', '[data-reset-all]',
         ].join(',');
         document.addEventListener('click', (e) => {
+            const wantsReset = !!e.target.closest('[data-reset-month], [data-reset-all]');
+            if (wantsReset && G.isAdmin !== true) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                G.toast('Solo el superadministrador puede restaurar datos.', 'bad');
+                return;
+            }
             const wantsScheduleImport = !!e.target.closest('[data-import-schedule]');
             if (wantsScheduleImport && G.canImportSchedule !== true) {
                 e.preventDefault();

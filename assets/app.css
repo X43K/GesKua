@@ -188,6 +188,16 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .update-progress-fill { height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, #2dd4bf, #5eead4); transition: width .25s ease; }
 .update-progress.is-error .update-progress-head { color: #fda4af; }
 .update-progress.is-error .update-progress-fill { background: #fb7185; }
+.reset-confirm .reset-warning {
+    margin-bottom: 10px;
+    padding: 10px;
+    border-radius: 8px;
+    background: rgba(244, 63, 94, .12);
+    border: 1px solid rgba(244, 63, 94, .35);
+    color: #fecdd3;
+    font-size: 12px;
+    line-height: 1.5;
+}
 .dot { width: 8px; height: 8px; border-radius: 3px; display: inline-block; }
 .dot-work { background: #2dd4bf; }
 .dot-rest { background: #64748b; }
@@ -1586,6 +1596,10 @@ body.role-lector tr.row-click,
 body.role-locked tr.row-click,
 body.role-lector .fleet-card,
 body.role-locked .fleet-card { cursor: default !important; }
+
+/* Restaurar datos es exclusivo del superadministrador. */
+body.role-not-admin [data-reset-month],
+body.role-not-admin [data-reset-all] { display: none !important; }
 
 /* Los días libres los puede fijar el colaborador mientras prepara el mes. */
 body.role-lector [data-save-free-days],

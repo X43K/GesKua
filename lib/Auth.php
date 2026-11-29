@@ -290,6 +290,13 @@ final class Auth
         return self::publicUser($u);
     }
 
+    /** Comprueba la contraseña de una cuenta sin contar intentos de acceso. */
+    public function verifyPassword(string $id, string $password): bool
+    {
+        $user = $this->findById($id);
+        return $user !== null && password_verify($password, (string)($user['passwordHash'] ?? ''));
+    }
+
     /** Incrementa el contador y devuelve true si la cuenta acaba bloqueada. */
     private function registerFailedLogin(string $id): bool
     {

@@ -6,7 +6,9 @@ declare(strict_types=1);
  *
  * Solo se consulta el repositorio de código. Nunca se descargan bases de datos,
  * usuarios, plantillas ni ningún archivo JSON: el directorio data/ y los .json
- * quedan excluidos explícitamente de la lista blanca.
+ * quedan excluidos explícitamente de la lista blanca. Los archivos .htaccess
+ * de cualquier carpeta sí forman parte del programa y se actualizan; el resto
+ * de archivos ocultos no.
  */
 final class Update
 {
@@ -70,7 +72,7 @@ final class Update
         return $url . (str_contains($url, '?') ? '&' : '?') . 't=' . time();
     }
 
-    /** Extrae «1.261130.1-b26» de la primera línea de version.xk. */
+    /** Extrae «1.261130.2-b26» de la primera línea de version.xk. */
     private static function parseVersionLine(string $raw): string
     {
         foreach (preg_split('/\R/', $raw) ?: [] as $line) {
@@ -244,8 +246,9 @@ final class Update
     /**
      * Instala la versión publicada en GitHub. Antes de escribir nada se
      * descargan todos los archivos permitidos a un temporal; data/ y cualquier
-     * .json quedan fuera. No se eliminan archivos locales. El parámetro $job
-     * permite al navegador seguir el avance real de cada fase.
+     * .json quedan fuera, mientras que todos los .htaccess sí se instalan. No
+     * se eliminan archivos locales. El parámetro $job permite al navegador
+     * seguir el avance real de cada fase.
      *
      * @return array{ok:bool,available:bool,version:string,updated:int,label?:string}
      */
@@ -286,19 +289,25 @@ final class Update
                     continue;
                 }
                 $relative = $prefix === '' ? $path : substr($path, strlen($prefix));
-                if ($relative === '' || $relative[0] === '.' || str_contains($relative, '..')
+                // Los .htaccess son configuración del servidor y sí deben
+                // actualizarse; el resto de archivos ocultos (.gitignore,
+                // .DS_Store, etc.) queda fuera.
+                $isHtaccess = basename($relative) === '.htaccess';
+                if ($relative === '' || (!$isHtaccess && $relative[0] === '.') || str_contains($relative, '..')
                     || preg_match('/[^A-Za-z0-9._\-\/]/', $relative)
                 ) {
                     continue;
                 }
                 $lower = strtolower($relative);
-                if (str_starts_with($lower, 'data/') || str_contains($lower, '/data/')
-                    || str_ends_with($lower, '.json')
+                // data/ y los JSON nunca se actualizan, pero su .htaccess es
+                // configuración del servidor y sí debe llegar.
+                if (!$isHtaccess && (str_starts_with($lower, 'data/') || str_contains($lower, '/data/')
+                    || str_ends_with($lower, '.json'))
                 ) {
                     continue;
                 }
                 $extension = strtolower((string)pathinfo($relative, PATHINFO_EXTENSION));
-                if (!in_array($relative, ['LICENSE'], true) && !in_array($extension, self::ALLOWED_EXT, true)) {
+                if (!$isHtaccess && !in_array($relative, ['LICENSE'], true) && !in_array($extension, self::ALLOWED_EXT, true)) {
                     continue;
                 }
                 $size = 0;

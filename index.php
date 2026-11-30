@@ -48,6 +48,9 @@ $roleLabel = $roleLabels[$currentUser['role']] ?? $roleLabels['editor'];
 $canUnlockUsers = in_array($currentUser['role'], ['admin', 'editor'], true);
 $userInitials = mb_strtoupper(mb_substr($currentUser['username'], 0, 2, 'UTF-8'), 'UTF-8');
 $e = static fn ($v): string => htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+/* Los recursos cambian de URL con la versión y la fecha del archivo: tras una
+   actualización el navegador no sigue usando el JS/CSS antiguo. */
+$asset = static fn (string $path): string => Version::asset($path, $version, __DIR__);
 $userJson = json_encode($currentUser, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
 ?>
 <!doctype html>
@@ -61,7 +64,7 @@ $userJson = json_encode($currentUser, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JS
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
 <link rel="apple-touch-icon" href="assets/icon-192.png">
-<link rel="stylesheet" href="assets/app.css?v=26">
+<link rel="stylesheet" href="<?= $e($asset('assets/app.css')) ?>">
 </head>
 <body class="<?= $currentUser['role'] === 'lector' ? 'role-lector' : '' ?>">
 <svg class="sprite" aria-hidden="true">
@@ -214,13 +217,13 @@ $userJson = json_encode($currentUser, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JS
 </div>
 
 <script>window.GESTION = { base: '.', user: <?= $userJson ?> };</script>
-<script src="assets/base.js?v=26"></script>
-<script src="assets/auth.js?v=26"></script>
-<script src="assets/xlsx.full.min.js?v=26"></script>
-<script src="assets/app.js?v=26"></script>
-<script src="assets/view-cuadrante.js?v=26"></script>
-<script src="assets/view-admin.js?v=26"></script>
-<script src="assets/view-analytics.js?v=26"></script>
-<script src="assets/view-users.js?v=26"></script>
+<script src="<?= $e($asset('assets/base.js')) ?>"></script>
+<script src="<?= $e($asset('assets/auth.js')) ?>"></script>
+<script src="<?= $e($asset('assets/xlsx.full.min.js')) ?>"></script>
+<script src="<?= $e($asset('assets/app.js')) ?>"></script>
+<script src="<?= $e($asset('assets/view-cuadrante.js')) ?>"></script>
+<script src="<?= $e($asset('assets/view-admin.js')) ?>"></script>
+<script src="<?= $e($asset('assets/view-analytics.js')) ?>"></script>
+<script src="<?= $e($asset('assets/view-users.js')) ?>"></script>
 </body>
 </html>

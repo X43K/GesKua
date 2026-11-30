@@ -14,7 +14,8 @@ final class Update
     private const VERSION_URL = 'https://raw.githubusercontent.com/X43K/GesKua/main/version.xk';
     private const TREE_URL = 'https://api.github.com/repos/X43K/GesKua/git/trees/main?recursive=1';
     private const CACHE_KEY = 'geskua_update';
-    private const CACHE_TTL = 300;
+    /** Una versión recién publicada debe aparecer en menos de un minuto. */
+    private const CACHE_TTL = 60;
     /** Los estados de progreso se descartan solos pasados 10 minutos. */
     private const PROGRESS_TTL = 600;
     private const MAX_FILE = 3000000;
@@ -63,7 +64,13 @@ final class Update
         return is_string($body) && $body !== '' ? $body : null;
     }
 
-    /** Extrae «1.261130.0-b26» de la primera línea de version.xk. */
+    /** Añade un sello temporal para no recibir una copia cacheada de GitHub. */
+    private static function freshUrl(string $url): string
+    {
+        return $url . (str_contains($url, '?') ? '&' : '?') . 't=' . time();
+    }
+
+    /** Extrae «1.261130.1-b26» de la primera línea de version.xk. */
     private static function parseVersionLine(string $raw): string
     {
         foreach (preg_split('/\R/', $raw) ?: [] as $line) {
@@ -200,7 +207,7 @@ final class Update
             ];
         }
 
-        $raw = self::fetch(self::VERSION_URL);
+        $raw = self::fetch(self::freshUrl(self::VERSION_URL));
         if ($raw === null) {
             $result = [
                 'ok' => true, 'available' => false, 'version' => '', 'label' => '',
@@ -246,7 +253,7 @@ final class Update
     {
         self::setProgress($job, 3, 'Comprobando la versión publicada en GitHub…');
         try {
-            $remoteRaw = self::fetch(self::VERSION_URL);
+            $remoteRaw = self::fetch(self::freshUrl(self::VERSION_URL));
             $remote = $remoteRaw === null ? '' : self::parseVersionLine($remoteRaw);
             if ($remote === '') {
                 throw new RuntimeException('No se pudo leer la versión publicada en GitHub.');
@@ -257,7 +264,7 @@ final class Update
             }
 
             self::setProgress($job, 12, 'Leyendo el listado de archivos de GitHub…');
-            $treeRaw = self::fetch(self::TREE_URL);
+            $treeRaw = self::fetch(self::freshUrl(self::TREE_URL));
             $tree = $treeRaw === null ? null : json_decode($treeRaw, true);
             if (!is_array($tree) || !is_array($tree['tree'] ?? null)) {
                 throw new RuntimeException('No se pudo leer el listado de archivos de GitHub.');
@@ -369,6 +376,12 @@ final class Update
                     $pending = $target . '.upd-' . getmypid();
                     if (@file_put_contents($pending, file_get_contents($local)) === false || !@rename($pending, $target)) {
                         throw new RuntimeException('No se pudo instalar ' . $relative . '.');
+                    }
+                    // Que PHP use el archivo nuevo de inmediato aunque OPcache
+                    // tenga guardada la versión anterior en memoria.
+                    clearstatcache(true, $target);
+                    if (function_exists('opcache_invalidate')) {
+                        @opcache_invalidate($target, true);
                     }
                 }
             } finally {

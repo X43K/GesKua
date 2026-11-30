@@ -116,10 +116,11 @@ body {
     margin: 0 0 13px;
     padding: 9px 11px;
     border-radius: 8px;
-    background: #fff1f4;
-    border: 1px solid #f6c9d4;
-    color: var(--bad);
+    background: #fca5a5;
+    border: 1px solid #b91c1c;
+    color: #140606;
     font-size: 12px;
+    font-weight: 600;
     line-height: 1.4;
 }
 

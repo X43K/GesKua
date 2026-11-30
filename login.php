@@ -9,6 +9,7 @@ require_once __DIR__ . '/lib/Version.php';
 
 $e = static fn ($v): string => htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $version = Version::load(__DIR__ . '/version.xk');
+$asset = static fn (string $path): string => Version::asset($path, $version, __DIR__);
 $needsSetup = false;
 $error = '';
 
@@ -53,7 +54,7 @@ header('Cache-Control: no-store');
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
 <link rel="apple-touch-icon" href="assets/icon-192.png">
-<link rel="stylesheet" href="assets/login.css?v=26">
+<link rel="stylesheet" href="<?= $e($asset('assets/login.css')) ?>">
 </head>
 <body>
 <main class="login-wrap">

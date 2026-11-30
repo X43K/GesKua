@@ -5,7 +5,7 @@ declare(strict_types=1);
  * Lee la firma de la aplicación desde version.xk.
  *
  * El archivo tiene dos líneas:
- *   GesKua v.1.261130.0-b26
+ *   GesKua v.1.261130.1-b26
  *   B174M3 // XaeK
  *
  * La primera contiene el nombre y la versión; la segunda, el creador.
@@ -43,7 +43,7 @@ final class Version
         return $info;
     }
 
-    /** Línea corta para la firma: «GesKua v.1.261130.0-b26». */
+    /** Línea corta para la firma: «GesKua v.1.261130.1-b26». */
     public static function title(array $info): string
     {
         $name = (string)($info['name'] ?? '');
@@ -52,5 +52,25 @@ final class Version
             return (string)($info['raw'] ?? '');
         }
         return $version === '' ? $name : $name . ' v.' . $version;
+    }
+
+    /**
+     * URL de un recurso estático con sello de versión y fecha de modificación.
+     * Así el navegador no reutiliza el JS o el CSS antiguo tras una actualización,
+     * aunque el usuario no borre la caché.
+     */
+    public static function asset(string $path, array $info, string $baseDir): string
+    {
+        $file = rtrim($baseDir, '/\\') . '/' . ltrim($path, '/');
+        $stamp = @filemtime($file) ?: 0;
+        $version = (string)($info['version'] ?? '');
+        $query = [];
+        if ($version !== '') {
+            $query[] = 'v=' . rawurlencode($version);
+        }
+        if ($stamp > 0) {
+            $query[] = 'm=' . $stamp;
+        }
+        return $path . ($query ? '?' . implode('&', $query) : '');
     }
 }

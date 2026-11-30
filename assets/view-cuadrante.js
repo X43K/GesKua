@@ -759,7 +759,7 @@
             wide: true,
             body: `<div class="search-box" style="width:100%">${icon('search')}<input type="search" id="picker-search" placeholder="Buscar conductor…" style="width:100%"></div>
                 <div class="picker-list" id="picker-list"></div>`,
-            footer: `<span class="field-hint">Los conductores no disponibles aparecen atenuados con el motivo.</span><span class="spacer"></span><button type="button" class="btn" data-close>Cancelar</button>`,
+            footer: `<span class="field-hint">Los conductores no disponibles aparecen marcados en rojo con el motivo.</span><span class="spacer"></span><button type="button" class="btn" data-close>Cancelar</button>`,
             onMount: (card, close) => {
                 const list = card.querySelector('#picker-list');
                 const renderList = (query = '') => {

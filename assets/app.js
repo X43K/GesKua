@@ -986,9 +986,15 @@
         });
     }
 
+    let checkingUpdate = false;
+    let updateTimer = null;
+
     async function checkUpdates() {
         const panel = $('#update-panel');
-        if (!panel) return;
+        if (!panel || checkingUpdate) return;
+        // Si el aviso ya está visible no hace falta volver a preguntar.
+        if (!panel.hidden) return;
+        checkingUpdate = true;
         try {
             const res = await G.api('checkUpdate');
             if (!res.available) return;
@@ -1000,7 +1006,22 @@
             panel.hidden = false;
         } catch {
             // Una comprobación fallida nunca debe impedir el uso de la aplicación.
+        } finally {
+            checkingUpdate = false;
         }
+    }
+
+    /* Una versión recién publicada debe aparecer sin reiniciar la aplicación:
+       se comprueba al arrancar, cada 30 s y al volver a la pestaña. */
+    function scheduleUpdateChecks() {
+        void checkUpdates();
+        if (updateTimer) return;
+        updateTimer = setInterval(() => { void checkUpdates(); }, 30000);
+        const refresh = () => {
+            if (document.visibilityState === 'visible') void checkUpdates();
+        };
+        window.addEventListener('focus', refresh);
+        document.addEventListener('visibilitychange', refresh);
     }
 
     async function boot() {
@@ -1027,7 +1048,7 @@
             S.scrollToday = S.month === G.currentMonth();
             await G.ensureMonthLoaded(S.month);
             render();
-            void checkUpdates();
+            scheduleUpdateChecks();
             if (window.GESTION.user?.mustChange && G.openForcedSetup) G.openForcedSetup();
         } catch (err) {
             $('#view').innerHTML = `<div class="panel" style="max-width:520px;margin:60px auto;">

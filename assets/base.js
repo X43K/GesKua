@@ -255,7 +255,34 @@
     const driverById = (id) => G.driverMap.get(String(id));
     const shiftFor = (code) => G.codeIndex.get(String(code));
     const variantFor = (code, kind) => shiftFor(code)?.variants?.[kind] || null;
-    const codesFor = (kind) => G.codes[kind] || [];
+    // Días laborables del turno (1 = lunes … 5 = viernes). Sin restricción
+    // guardada, el turno se presta de lunes a viernes.
+    const LV_DAYS_ALL = [1, 2, 3, 4, 5];
+    const isoWeekday = (date) => {
+        const w = weekdayIndex(date);
+        return w === 0 ? 7 : w;
+    };
+    const lvDaysFor = (shift) => {
+        const days = [];
+        if (Array.isArray(shift?.lvDays)) {
+            for (const value of shift.lvDays) {
+                const day = Number(value);
+                if (day >= 1 && day <= 5 && !days.includes(day)) days.push(day);
+            }
+        }
+        if (!days.length) return LV_DAYS_ALL.slice();
+        return days.sort((a, b) => a - b);
+    };
+    const shiftRunsOn = (shift, date, kind) => {
+        if (!shift || !date || kind !== 'lv') return true;
+        return lvDaysFor(shift).includes(isoWeekday(date));
+    };
+    const codesFor = (kind, date) => {
+        const codes = G.codes[kind] || [];
+        // En laborables solo se ofrecen los turnos que se prestan ese día.
+        if (!date || kind !== 'lv') return codes;
+        return codes.filter((code) => shiftRunsOn(shiftFor(code), date, kind));
+    };
     const lineFor = (code) => G.lineMap.get(String(code || 'REF')) || null;
     const lineColor = (code) => lineFor(code)?.color || '#64748b';
     /* Orden de líneas: primero L, después C y por último P; dentro de cada
@@ -275,7 +302,10 @@
         if (w === 6) return 'sab';
         return 'lv';
     };
-    const needFor = (kind) => Number(G.S.db.needs?.[kind] || 0);
+    const needFor = (kind, date) => {
+        if (date && kind === 'lv') return codesFor(kind, date).length;
+        return Number(G.S.db.needs?.[kind] || 0);
+    };
     const vehicleSubtype = (id) => G.vehicleSubtypeMap?.get(String(id)) || null;
     const vehicleTypeLabel = (id) => {
         const entry = vehicleSubtype(id);
@@ -486,6 +516,9 @@
         if (!shift || !variant || !driver || shift.deepInactive || shift.active === false || !isRosterDriver(driver)) {
             return { ok: false, vehicle: '', reason: 'El turno o el conductor no está disponible', reassigned: false };
         }
+        if (!shiftRunsOn(shift, date, kind)) {
+            return { ok: false, vehicle: '', reason: 'El turno no se presta ese día', reassigned: false };
+        }
         const [start, end] = serviceSlot(variant);
         const consecutive = consecutiveCheck(driverId, date, code);
         if (!consecutive.ok) {
@@ -671,6 +704,7 @@
         todayISO, currentMonth, validMonth, monthDays, monthLabel, isArchivedMonth, archiveFileName, weekdayIndex, weekdayShort, prettyDate,
         addDays, rangeDays, prettyName, initials, plural, hhmmToMin, minToHHMM, tint, darken,
         driverById, shiftFor, variantFor, codesFor, lineFor, lineColor, lineRank, compareLines, holidayFor, dayKind, needFor,
+        lvDaysFor, shiftRunsOn, isoWeekday,
         vehicleSubtype, vehicleTypeLabel, vehicleSizeMeters, vehicleFuels, vehicleSizes,
         driverVehicleAuthLabel, driverCanDriveVehicle, lineAllowsVehicle, lineRestrictionLabel,
         isRosterDriver, rosterDrivers, isVisibleEntity, visibleDrivers, visibleVehicles, visibleShifts,

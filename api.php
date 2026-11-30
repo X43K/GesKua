@@ -975,6 +975,13 @@ try {
             foreach (['active' => true, 'inactiveFrom' => '', 'deepInactive' => false, 'lastSeen' => ''] as $field => $default) {
                 $shift[$field] = $existing[$field] ?? $default;
             }
+            // Días laborables: si no llegan, se conserva lo guardado. Si llegan
+            // vacíos (todos desmarcados), también se conserva para no dejar el
+            // turno sin ningún día.
+            $shift['lvDays'] = Store::normaliseLvDays(
+                array_key_exists('lvDays', $data) ? $data['lvDays'] : null,
+                Store::lvDays($existing)
+            );
             if ($idx === null) {
                 foreach ($db['shifts'] as $s) {
                     if ((int)$s['code'] === $code) {

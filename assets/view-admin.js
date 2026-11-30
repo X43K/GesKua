@@ -7,6 +7,12 @@
     const { S, $, $$, h, icon, fmtNum, fmtPct, fmtHours, pad2, STATUS, KIND_LABEL } = G;
     const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
+    // Días laborables de un turno (1 = lunes … 5 = viernes).
+    const LV_SHORT = ['L', 'M', 'X', 'J', 'V'];
+    const LV_LONG = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'];
+    const lvDaysLabel = (shift) => G.lvDaysFor(shift).map((day) => LV_SHORT[day - 1]).join(' · ');
+    const lvDaysTitle = (shift) => G.lvDaysFor(shift).map((day) => LV_LONG[day - 1]).join(', ');
+
     const turnOptions = (selected) => `
         <option value="" ${selected ? '' : 'selected'}>Sin turno</option>
         <option value="A" ${selected === 'A' ? 'selected' : ''}>Turno A</option>
@@ -916,11 +922,13 @@
             const group = G.lineRank(s.line);
             const heading = group === lastGroup ? '' : `<tr class="group-row" data-group="${group}"><td colspan="7">${SHIFT_GROUPS[group] || SHIFT_GROUPS[3]}</td></tr>`;
             lastGroup = group;
-            const search = norm(`${s.code} ${s.label} ${s.line} ${s.lineLabel} ${s.vehicle || ''} ${s.variants?.lv?.lineLabel || ''}`);
+            const lvDays = G.lvDaysFor(s);
+            const lvRestricted = lvDays.length < 5;
+            const search = norm(`${s.code} ${s.label} ${s.line} ${s.lineLabel} ${s.vehicle || ''} ${s.variants?.lv?.lineLabel || ''} ${lvDays.map((day) => LV_LONG[day - 1]).join(' ')}`);
             return heading + `<tr class="row-click" data-shift="${s.code}" data-group="${group}" data-search="${h(search)}" data-line="${h(s.line)}">
                 <td><span class="bus-number" style="min-width:44px;height:28px;font-size:11px">T${pad2(s.code)}</span></td>
                 <td><span class="tag line"><i class="swatch" style="background:${G.lineColor(s.line)}"></i>${h(s.line)}</span><div class="person-meta" style="max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${h(s.lineLabel || '')}">${h(s.lineLabel || '')}</div></td>
-                <td><div class="variant-row">${variantPill('lv', s.variants?.lv)}</div></td>
+                <td><div class="variant-row">${variantPill('lv', s.variants?.lv)}${lvRestricted ? `<span class="tag info lv-days-tag" title="Laborables: ${h(lvDaysTitle(s))}">${h(lvDaysLabel(s))}</span>` : ''}</div></td>
                 <td><div class="variant-row">${variantPill('sab', s.variants?.sab)}</div></td>
                 <td><div class="variant-row">${variantPill('dom', s.variants?.dom)}</div></td>
                 <td class="num">${s.vehicle ? h(s.vehicle) : '—'}</td>
@@ -963,7 +971,7 @@
         </section>
         <section class="panel">
             <div class="panel-head">
-                <div><h3>Turnos y variantes</h3><p>Horarios, líneas y vehículo habitual</p></div>
+                <div><h3>Turnos y variantes</h3><p>Horarios, días laborables, líneas y vehículo habitual</p></div>
                 <div class="panel-actions">
                     <div class="search-box">${icon('search')}<input type="search" id="shift-search" placeholder="Buscar turno, línea o bus…"></div>
                     <select class="select" id="shift-line">${lineOptions}</select>
@@ -1176,6 +1184,7 @@
         const isNew = !shift;
         const code = shift?.code || (Math.max(0, ...G.visibleShifts().map((s) => Number(s.code))) + 1);
         const s = shift || { code, label: `T${pad2(code)}`, line: 'L1', variants: {} };
+        const lvDays = G.lvDaysFor(s);
         const modal = G.openModal({
             title: isNew ? `Nuevo turno T${pad2(code)}` : `Turno T${pad2(s.code)}`,
             subtitle: 'Define las variantes horarias que se usarán en el cuadrante',
@@ -1186,6 +1195,13 @@
             </div>
             <div style="margin-top:14px;display:flex;flex-direction:column;gap:9px">
                 ${variantBlock('lv', 'Laborables', s.variants?.lv)}
+                <div class="lv-days-edit">
+                    <div class="lv-days-head"><b>Días laborables</b><span class="field-hint">Días en que se presta el turno</span></div>
+                    <div class="lv-days">
+                        ${[1, 2, 3, 4, 5].map((day) => `<label class="lv-day" title="${LV_LONG[day - 1]}"><input type="checkbox" data-lvday="${day}" ${lvDays.includes(day) ? 'checked' : ''}><span>${LV_SHORT[day - 1]}</span></label>`).join('')}
+                    </div>
+                    <p class="field-hint">Desmarca los días en que el turno no se presta. Si desmarcas todos, se mantienen los días actuales.</p>
+                </div>
                 ${variantBlock('sab', 'Sábados', s.variants?.sab)}
                 ${variantBlock('dom', 'Domingos y festivos', s.variants?.dom)}
             </div>
@@ -1221,8 +1237,9 @@
                         };
                     }
                     try {
+                        const selectedLvDays = $$('[data-lvday]:checked', card).map((el) => Number(el.dataset.lvday));
                         const res = await G.api('saveShift', {
-                            shift: { code: newCode, label: card.querySelector('#shift-label').value.trim() || `T${pad2(newCode)}`, variants },
+                            shift: { code: newCode, label: card.querySelector('#shift-label').value.trim() || `T${pad2(newCode)}`, variants, lvDays: selectedLvDays },
                             originalCode: isNew ? 0 : s.code,
                         });
                         S.db = res.db;

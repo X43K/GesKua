@@ -293,7 +293,7 @@
             </div>
             <div class="panel">
                 <div class="panel-head">
-                    <div><h3>Cobertura por día</h3><p>Servicios cubiertos frente a la necesidad (${G.needFor('lv')}/${G.needFor('sab')}/${G.needFor('dom')} L-V/Sáb/Dom)</p></div>
+                    <div><h3>Cobertura por día</h3><p>Servicios cubiertos frente a la necesidad de cada día · L-V según los días de cada turno</p></div>
                 </div>
                 <div class="chart"><div class="chart-bars" id="coverage-bars">${coverageBars(stats)}</div></div>
             </div>
@@ -498,9 +498,9 @@
         const stats = G.computeMonth();
         const st = stats.driverStats.get(String(driverId)) || {};
         const absence = G.absenceFor(driverId, date);
-        const codes = G.codesFor(kind);
+        const codes = G.codesFor(kind, date);
         const currentShift = G.isCode(current) ? G.shiftFor(current) : null;
-        const extra = currentShift && !G.variantFor(current, kind)
+        const extra = currentShift && (!G.variantFor(current, kind) || !G.shiftRunsOn(currentShift, date, kind))
             ? `<option value="${h(current)}" selected>T${pad2(current)} · no válido para ${KIND_LABEL[kind]}</option>` : '';
 
         const options = codes.map((code) => {
@@ -628,7 +628,7 @@
         if (!cov) return;
         const kind = cov.kind;
         const holiday = G.holidayFor(date);
-        const codes = [...G.codesFor(kind)];
+        const codes = [...G.codesFor(kind, date)];
         // Los turnos archivados siguen viéndose en los meses en que se usaron.
         for (const code of cov.codes?.keys() || []) {
             if (!codes.includes(Number(code))) codes.push(Number(code));
@@ -728,6 +728,9 @@
         const shift = G.shiftFor(code);
         const line = G.lineFor(G.shiftLineFor(shift, kind));
         const driver = G.driverById(driverId);
+        if (shift && !G.shiftRunsOn(shift, date, kind)) {
+            return { ok: false, reason: 'El turno no se presta ese día' };
+        }
         if (driver && shift && !G.groupsAllow(driver, line)) {
             return { ok: false, reason: 'Grupo no válido para la línea' };
         }

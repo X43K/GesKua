@@ -203,27 +203,41 @@
         const reducedHours = settings.reducedRestMin === undefined ? 9 : Number(settings.reducedRestMin);
         const maxReduced = settings.maxReducedRests === undefined ? 3 : Number(settings.maxReducedRests);
         const exceptionOn = Number.isFinite(extra) && extra > general;
-        const needs = S.db.needs || {};
         const holidays = (S.db.holidays || []).map((x) => (typeof x === 'string' ? { date: x, name: 'Festivo' } : x))
             .sort((a, b) => a.date.localeCompare(b.date));
         const monthAssignments = Object.keys(S.db.assignments?.[S.month] || {}).length;
         const holidaysMonth = holidays.filter((h) => h.date.slice(0, 7) === S.month);
 
         // Las necesidades llegan calculadas desde el servidor a partir de los turnos.
+        // En laborables un turno puede prestarse solo algunos días, así que se
+        // suma la necesidad real de cada fecha y no días × necesidad global.
         const monthDates = G.monthDays(S.month);
         const dayCounts = { lv: 0, sab: 0, dom: 0 };
-        monthDates.forEach((date) => { dayCounts[G.dayKind(date)]++; });
+        const dailyNeeds = monthDates.map((date) => {
+            const kind = G.dayKind(date);
+            dayCounts[kind]++;
+            return { date, kind, need: G.needFor(kind, date) };
+        });
+        const needSums = { lv: 0, sab: 0, dom: 0 };
+        const needMax = { lv: 0, sab: 0, dom: 0 };
+        dailyNeeds.forEach((d) => {
+            needSums[d.kind] += d.need;
+            needMax[d.kind] = Math.max(needMax[d.kind], d.need);
+        });
         const needTypes = [
             ['lv', 'Laborables'],
             ['sab', 'Sábados'],
             ['dom', 'Domingos y festivos'],
         ];
         const needRows = needTypes.map(([k, label]) => {
-            const daily = Number(needs[k]) || 0;
             const count = dayCounts[k] || 0;
-            return `<tr><td>${label}</td><td class="num">${count}</td><td class="num"><b>${daily}</b></td><td class="num">${fmtNum(count * daily)}</td></tr>`;
+            const values = dailyNeeds.filter((d) => d.kind === k).map((d) => d.need);
+            const min = values.length ? Math.min(...values) : 0;
+            const max = values.length ? Math.max(...values) : 0;
+            const daily = k === 'lv' && min !== max ? `${min}–${max}` : String(max);
+            return `<tr><td>${label}</td><td class="num">${count}</td><td class="num"><b>${daily}</b></td><td class="num">${fmtNum(needSums[k] || 0)}</td></tr>`;
         }).join('');
-        const needTotal = needTypes.reduce((sum, [k]) => sum + (dayCounts[k] || 0) * (Number(needs[k]) || 0), 0);
+        const needTotal = dailyNeeds.reduce((sum, d) => sum + d.need, 0);
         const plan = G.turnPlan(S.month, needTotal);
         const freeDays = G.freeDaysFor(S.month);
 
@@ -242,12 +256,12 @@
                     <div class="panel-actions"><span class="tag info">${G.canEdit === false ? 'Solo lectura' : 'Días libres editables'}</span></div></div>
                 <div class="modal-body">
                     <div class="form-grid">
-                        <div class="field"><label>Laborables</label><input type="number" id="need-lv" value="${Number(needs.lv) || 0}" readonly></div>
-                        <div class="field"><label>Sábados</label><input type="number" id="need-sab" value="${Number(needs.sab) || 0}" readonly></div>
-                        <div class="field"><label>Domingos y festivos</label><input type="number" id="need-dom" value="${Number(needs.dom) || 0}" readonly></div>
+                        <div class="field"><label>Laborables</label><input type="number" id="need-lv" value="${needMax.lv}" readonly></div>
+                        <div class="field"><label>Sábados</label><input type="number" id="need-sab" value="${needMax.sab}" readonly></div>
+                        <div class="field"><label>Domingos y festivos</label><input type="number" id="need-dom" value="${needMax.dom}" readonly></div>
                         <div class="field"><label>Días libres en ${G.monthLabel(S.month)}</label><input type="number" id="set-free-days" min="0" max="${plan.days}" value="${freeDays}" ${G.canEdit === false ? 'readonly' : ''}></div>
                     </div>
-                    <p class="field-hint" style="margin-top:8px">Se actualizan solas al crear, editar o eliminar turnos. Un turno cuenta para un tipo de día si tiene horario de ese tipo. Los días libres se fijan por mes: por defecto ${G.defaultFreeDays(S.month)} en ${G.monthLabel(S.month)} <code>(( ${plan.days} × 8 h ) − 166 h) / 8 h</code>, redondeado al más cercano.</p>
+                    <p class="field-hint" style="margin-top:8px">Se actualizan solas al crear, editar o eliminar turnos. Un turno cuenta para un tipo de día si tiene horario de ese tipo. En laborables solo cuentan los días marcados en cada turno. Los días libres se fijan por mes: por defecto ${G.defaultFreeDays(S.month)} en ${G.monthLabel(S.month)} <code>(( ${plan.days} × 8 h ) − 166 h) / 8 h</code>, redondeado al más cercano.</p>
                     ${G.isColaborador && G.canEdit !== false ? '<div style="margin-top:10px"><button type="button" class="btn btn-sm" data-save-free-days>Guardar días libres</button></div>' : ''}
                     <div class="rule-note" style="margin-top:10px">
                         <b>Plan de ${G.monthLabel(S.month)}</b>

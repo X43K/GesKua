@@ -50,7 +50,7 @@
         for (const date of days) {
             const kind = G.dayKind(date);
             coverage.set(date, {
-                date, kind, need: G.needFor(kind), assigned: 0, invalid: 0,
+                date, kind, need: G.needFor(kind, date), assigned: 0, invalid: 0,
                 missing: 0, extra: 0, ratio: 1, codes: new Map(),
             });
         }
@@ -121,7 +121,8 @@
                 cov.assigned++;
                 totals.assigned++;
                 const variant = G.variantFor(value, kind);
-                if (!variant) {
+                const shift = G.shiftFor(value);
+                if (!variant || !G.shiftRunsOn(shift, date, kind)) {
                     st.invalid++;
                     cov.invalid++;
                     totals.invalid++;
@@ -469,6 +470,8 @@
                 [k + '_lineLabel', k.toUpperCase() + '_servicio'],
                 [k + '_vehicle', k.toUpperCase() + '_bus'],
             ]),
+            ['lv_lun', 'LV_LUN'], ['lv_mar', 'LV_MAR'], ['lv_mie', 'LV_MIE'],
+            ['lv_jue', 'LV_JUE'], ['lv_vie', 'LV_VIE'],
         ],
     };
 
@@ -570,6 +573,12 @@
                 out[k + '_lineLabel'] = v.lineLabel || s.lineLabel || '';
                 out[k + '_vehicle'] = v.vehicle || s.vehicle || '';
             }
+            const lvDays = G.lvDaysFor(s);
+            out.lv_lun = lvDays.includes(1) ? 1 : 0;
+            out.lv_mar = lvDays.includes(2) ? 1 : 0;
+            out.lv_mie = lvDays.includes(3) ? 1 : 0;
+            out.lv_jue = lvDays.includes(4) ? 1 : 0;
+            out.lv_vie = lvDays.includes(5) ? 1 : 0;
             return out;
         });
     }
@@ -638,7 +647,10 @@
             return;
         }
         const label = CSV_LABELS[kind];
-        const ok = await G.confirmDialog(isExcel ? 'Importar Excel' : 'Importar CSV', `Se actualizarán <b>${rows.length}</b> ${label}. La columna <b>Activo</b> manda: <b>0</b> deja inactivo y <b>1</b> reactiva. Lo que no aparezca pasa a inactivo y se archiva solo tras 40 días fuera del Excel; si reaparece recupera el estado que tenía antes de desaparecer (o el que indique la columna Activo).`, { confirm: 'Importar', danger: true });
+        const lvNote = kind === 'shifts'
+            ? ' Las columnas <b>LV_LUN…LV_VIE</b> marcan los días laborables en que se presta cada turno (<b>1</b> sí, <b>0</b> no); una celda vacía conserva el valor actual.'
+            : '';
+        const ok = await G.confirmDialog(isExcel ? 'Importar Excel' : 'Importar CSV', `Se actualizarán <b>${rows.length}</b> ${label}. La columna <b>Activo</b> manda: <b>0</b> deja inactivo y <b>1</b> reactiva. Lo que no aparezca pasa a inactivo y se archiva solo tras 40 días fuera del Excel; si reaparece recupera el estado que tenía antes de desaparecer (o el que indique la columna Activo).${lvNote}`, { confirm: 'Importar', danger: true });
         if (!ok) return;
         try {
             const res = await G.api('importCsv', { kind, rows });

@@ -1108,6 +1108,32 @@ table.data tbody tr.group-row:hover td { background: #eef4f8; }
 .variant-edit .vgrid { gap: 9px 11px; }
 .variant-edit input[disabled], .variant-edit select[disabled] { opacity: .5; background: #f1f5f9; }
 
+/* Días laborables del turno: L M X J V */
+.lv-days-edit {
+    margin: 0;
+    padding: 10px 11px 11px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: #fbfdfe;
+    border-left: 3px solid var(--brand);
+}
+.lv-days-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.lv-days-head .field-hint { margin-left: auto; }
+.lv-days { display: flex; gap: 6px; flex-wrap: wrap; }
+.lv-day { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 30px; cursor: pointer; }
+.lv-day input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.lv-day span {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 100%; height: 100%; border: 1px solid var(--line); border-radius: 8px;
+    background: #fff; color: #94a3b8; font-weight: 700; font-size: 12px;
+    transition: background .12s, color .12s, border-color .12s;
+}
+.lv-day:hover span { border-color: var(--brand); color: var(--brand); }
+.lv-day input:checked + span { background: var(--brand); border-color: var(--brand); color: #fff; }
+.lv-day input:focus-visible + span { outline: 2px solid var(--brand); outline-offset: 2px; }
+.lv-days-edit .field-hint { margin: 7px 0 0; }
+.lv-days-tag { flex: none; font-weight: 700; letter-spacing: .04em; }
+
 /* ---------- Form / modal ------------------------------------------------- */
 
 .modal-backdrop, .drawer-backdrop {

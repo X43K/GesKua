@@ -198,6 +198,21 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
     font-size: 12px;
     line-height: 1.5;
 }
+.reset-confirm .irreversible-warning {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 10px;
+    padding: 9px 10px;
+    border-radius: 8px;
+    background: rgba(244, 63, 94, .20);
+    border: 1px solid rgba(248, 113, 113, .65);
+    color: #fecdd3;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+.reset-confirm .irreversible-warning svg { flex: 0 0 auto; width: 15px; height: 15px; color: #fb7185; }
 .dot { width: 8px; height: 8px; border-radius: 3px; display: inline-block; }
 .dot-work { background: #2dd4bf; }
 .dot-rest { background: #64748b; }
@@ -1636,9 +1651,12 @@ body.role-archived [data-paint-exit] { display: none !important; }
 .archived-banner b { display: block; font-size: 13px; color: #e0f2fe; margin-bottom: 3px; }
 .archived-banner span { display: block; line-height: 1.5; }
 
-/* Restaurar datos es exclusivo del superadministrador. */
-body.role-not-admin [data-reset-month],
-body.role-not-admin [data-reset-all] { display: none !important; }
+/* Limpiar el mes lo pueden hacer administrador y superadministrador.
+   Restaurar toda la plantilla es exclusivo del superadministrador. */
+body.role-not-admin [data-reset-all],
+body.role-lector [data-reset-month],
+body.role-collaborator [data-reset-month],
+body.role-collaborator [data-act="clear"] { display: none !important; }
 
 /* Los días libres los puede fijar el colaborador mientras prepara el mes. */
 body.role-lector [data-save-free-days],

@@ -837,12 +837,18 @@
     }
 
     async function clearMonth() {
-        const ok = await G.confirmDialog('Limpiar el mes',
-            `Se borrarán los turnos y descansos de <b>${G.monthLabel(S.month)}</b>. Las ausencias (VA, BA, AP, P, HS y R) se conservan. Esta acción no se puede deshacer.`,
-            { confirm: 'Limpiar mes', danger: true });
-        if (!ok) return;
+        if (G.isAdmin !== true && G.isEditor !== true) {
+            G.toast('Solo los administradores pueden limpiar un cuadrante.', 'bad');
+            return;
+        }
+        const password = await G.confirmPasswordAction(
+            'Limpiar ' + G.monthLabel(S.month),
+            `Se borrarán los turnos y descansos de <b>${G.monthLabel(S.month)}</b>. Las ausencias (VA, BA, AP, P, HS y R) se conservan.`,
+            { confirm: 'Limpiar mes' }
+        );
+        if (password === null) return;
         try {
-            const res = await G.api('reset', { month: S.month });
+            const res = await G.api('reset', { month: S.month, password });
             S.db = res.db;
             G.buildIndexes();
             for (const key of [...S.pending.keys()]) if (key.startsWith(S.month + '|')) S.pending.delete(key);

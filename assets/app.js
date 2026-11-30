@@ -791,11 +791,18 @@
             '[data-reset-month]', '[data-reset-all]',
         ].join(',');
         document.addEventListener('click', (e) => {
-            const wantsReset = !!e.target.closest('[data-reset-month], [data-reset-all]');
-            if (wantsReset && G.isAdmin !== true) {
+            const wantsResetAll = !!e.target.closest('[data-reset-all]');
+            if (wantsResetAll && G.isAdmin !== true) {
                 e.preventDefault();
                 e.stopImmediatePropagation();
-                G.toast('Solo el superadministrador puede restaurar datos.', 'bad');
+                G.toast('Solo el superadministrador puede restaurar toda la plantilla.', 'bad');
+                return;
+            }
+            const wantsResetMonth = !!e.target.closest('[data-reset-month]');
+            if (wantsResetMonth && G.isAdmin !== true && G.isEditor !== true) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                G.toast('Solo los administradores pueden limpiar un cuadrante.', 'bad');
                 return;
             }
             const wantsScheduleImport = !!e.target.closest('[data-import-schedule]');

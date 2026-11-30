@@ -249,8 +249,15 @@ try {
     if (in_array($action, ['saveUser', 'deleteUser'], true) && $role !== 'admin') {
         respond(['ok' => false, 'error' => 'Solo los superadministradores pueden gestionar usuarios.'], 403);
     }
-    if ($action === 'reset' && $role !== 'admin') {
-        respond(['ok' => false, 'error' => 'Solo el superadministrador puede restaurar datos.'], 403);
+    if ($action === 'reset') {
+        $resetMonth = clean($input['month'] ?? '', 7);
+        if ($resetMonth === '' || !monthOk($resetMonth)) {
+            if ($role !== 'admin') {
+                respond(['ok' => false, 'error' => 'Solo el superadministrador puede restaurar toda la plantilla.'], 403);
+            }
+        } elseif (!in_array($role, ['admin', 'editor'], true)) {
+            respond(['ok' => false, 'error' => 'Solo los administradores pueden limpiar un cuadrante.'], 403);
+        }
     }
     // Los meses cerrados y archivados solo los puede tocar un superadministrador.
     $archivedWriteActions = ['saveAssignments', 'importSchedule', 'autoAssign', 'finalizeMonth', 'reset', 'saveFreeDays'];
@@ -1181,7 +1188,7 @@ try {
 
         case 'reset': {
             if (!$auth->verifyPassword((string)$user['id'], (string)($input['password'] ?? ''))) {
-                respond(['ok' => false, 'error' => 'La contraseña del superadministrador no es correcta.'], 403);
+                respond(['ok' => false, 'error' => 'La contraseña no es correcta.'], 403);
             }
             $month = clean($input['month'] ?? '', 7);
             $db = $store->reset($month !== '' && monthOk($month) ? $month : null);

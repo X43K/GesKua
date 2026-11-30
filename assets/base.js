@@ -1096,6 +1096,46 @@
     }
     G.confirmDialog = confirmDialog;
 
+    /* Acción destructiva: pide la contraseña de la cuenta que la ejecuta y
+       avisa en rojo de que no se puede deshacer. Devuelve la contraseña o
+       null si se cancela. */
+    function confirmPasswordAction(title, warning, opts = {}) {
+        return new Promise((resolve) => {
+            let done = false;
+            const finish = (value) => { if (!done) { done = true; resolve(value); } };
+            G.openModal({
+                title,
+                subtitle: opts.subtitle || 'Confirmación con tu contraseña',
+                body: `<div class="reset-confirm">
+                    <p class="reset-warning">${warning}</p>
+                    <p class="irreversible-warning">${icon('warning')}<span>Esta acción es irreversible.</span></p>
+                    <div class="field" style="margin-top:10px">
+                        <label for="confirm-password">Contraseña de tu cuenta</label>
+                        <input type="password" id="confirm-password" autocomplete="current-password" placeholder="Contraseña actual">
+                    </div>
+                </div>`,
+                footer: `<span class="spacer"></span>
+                    <button type="button" class="btn" data-cancel>Cancelar</button>
+                    <button type="button" class="btn btn-danger" data-confirm>${h(opts.confirm || 'Confirmar')}</button>`,
+                onClose: () => finish(null),
+                onMount: (card, close) => {
+                    const input = card.querySelector('#confirm-password');
+                    card.querySelector('[data-cancel]').addEventListener('click', () => { finish(null); close(); });
+                    card.querySelector('[data-confirm]').addEventListener('click', () => {
+                        const value = input.value;
+                        if (!value) { G.toast('Introduce la contraseña.', 'bad'); input.focus(); return; }
+                        finish(value);
+                        close();
+                    });
+                    input.addEventListener('keydown', (ev) => {
+                        if (ev.key === 'Enter') { ev.preventDefault(); card.querySelector('[data-confirm]').click(); }
+                    });
+                },
+            });
+        });
+    }
+    G.confirmPasswordAction = confirmPasswordAction;
+
     /* ---------- Celdas ----------------------------------------------------- */
 
     function cellMarkup(value, date, driverId, opts = {}) {

@@ -337,11 +337,11 @@
         if (driver?.allowsArticulated) parts.push('Articulados');
         return parts.length ? `${fuels.join(', ')} · ${parts.join(' · ')}` : 'Sin autorizar';
     };
-    const isRosterDriver = (driver) => {
-        if (!driver || !driver.active) return false;
-        const role = String(driver.role || '').trim().toLowerCase();
-        return role === 'conductor' || role === 'conductora';
-    };
+    // Solo los roles de conductor/a entran en el cuadrante; el resto de
+    // personal (jefes, inspectores, oficina…) se gestiona pero no cuenta.
+    const DRIVER_ROLES = ['conductor', 'conductora'];
+    const hasDriverRole = (driver) => DRIVER_ROLES.includes(String(driver?.role || '').trim().toLowerCase());
+    const isRosterDriver = (driver) => !!driver && !!driver.active && hasDriverRole(driver);
     const rosterDrivers = (list) => (list || G.S.db.drivers || []).filter(isRosterDriver);
     const isVisibleEntity = (entity) => !!entity && !entity.deepInactive;
     const visibleDrivers = (list) => (list || G.S.db.drivers || []).filter(isVisibleEntity);
@@ -707,7 +707,7 @@
         lvDaysFor, shiftRunsOn, isoWeekday,
         vehicleSubtype, vehicleTypeLabel, vehicleSizeMeters, vehicleFuels, vehicleSizes,
         driverVehicleAuthLabel, driverCanDriveVehicle, lineAllowsVehicle, lineRestrictionLabel,
-        isRosterDriver, rosterDrivers, isVisibleEntity, visibleDrivers, visibleVehicles, visibleShifts,
+        hasDriverRole, isRosterDriver, rosterDrivers, isVisibleEntity, visibleDrivers, visibleVehicles, visibleShifts,
         hasAssignmentsInMonth, monthHasAssignments, monthIsDraft, archivedDriversForMonth, driverTurnLabel, driverPartner, driverPartnerLabel,
         GROUP_CODES, normaliseGroup, normaliseGroups, groupLabel, groupOptions, groupCheckboxes, groupsLabel, groupsAllow,
         syncPartnerPrimaryGroups,

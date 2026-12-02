@@ -19,8 +19,9 @@
         <option value="B" ${selected === 'B' ? 'selected' : ''}>Turno B</option>`;
 
     const partnerOptions = (excludeId, selected) => {
+        // Solo los conductores/as pueden formar pareja en el cuadrante.
         const list = G.visibleDrivers()
-            .filter((d) => String(d.id) !== String(excludeId))
+            .filter((d) => String(d.id) !== String(excludeId) && G.hasDriverRole(d))
             .sort((a, b) => G.prettyName(a.name).localeCompare(G.prettyName(b.name), 'es'));
         return `<option value="" ${selected ? '' : 'selected'}>Sin compañero</option>` + list.map((d) => {
             const id = String(d.id);
@@ -61,15 +62,22 @@
 
     function renderPersonal() {
         const stats = G.computeMonth();
-        const drivers = G.visibleDrivers().sort((a, b) => G.prettyName(a.name).localeCompare(G.prettyName(b.name), 'es'));
-        const maxHours = Math.max(1, ...drivers.map((d) => stats.driverStats.get(String(d.id))?.hours || 0));
+        // La ficha se guarda para todo el personal, pero solo los roles de
+        // conductor/a cuentan para el cuadrante.
+        const personnel = G.visibleDrivers().sort((a, b) => G.prettyName(a.name).localeCompare(G.prettyName(b.name), 'es'));
+        const conductors = personnel.filter((d) => G.hasDriverRole(d));
+        const maxHours = Math.max(1, ...personnel.map((d) => stats.driverStats.get(String(d.id))?.hours || 0));
         const absences = (S.db.absences || [])
-            .filter((a) => !G.driverById(a.driverId)?.deepInactive)
+            .filter((a) => {
+                const d = G.driverById(a.driverId);
+                // Las ausencias solo afectan al cuadrante si son de conductores/as.
+                return !d?.deepInactive && (!d || G.hasDriverRole(d));
+            })
             .filter((a) => a.from.slice(0, 7) <= S.month && a.to.slice(0, 7) >= S.month)
             .sort((a, b) => a.from.localeCompare(b.from));
-        const active = drivers.filter((d) => d.active).length;
+        const active = conductors.filter((d) => d.active).length;
 
-        const rows = drivers.map((d) => {
+        const rows = personnel.map((d) => {
             const st = stats.driverStats.get(String(d.id)) || { work: 0, hours: 0, rest: 0, vac: 0, sick: 0, personal: 0, maxConsec: 0, restFlags: 0, consFlags: 0, invalid: 0 };
             const incidents = st.restFlags + st.consFlags + st.invalid;
             const search = norm(`${d.name} ${d.id} ${d.role} ${G.driverVehicleAuthLabel(d)} ${G.driverTurnLabel(d)} ${G.groupsLabel(d)} ${G.driverPartnerLabel(d)}`);
@@ -111,7 +119,7 @@
             </div>`;
         }).join('');
 
-        const pairRows = drivers.map((d) => {
+        const pairRows = conductors.map((d) => {
             const partner = d.partnerId ? G.driverById(d.partnerId) : null;
             const preferred = d.turn === 'A' ? 'Turno A · impares' : d.turn === 'B' ? 'Turno B · pares' : 'Según disponibilidad';
             const search = norm(`${d.name} ${d.id} ${G.driverTurnLabel(d)} ${G.groupsLabel(d)} ${partner ? partner.name : ''}`);
@@ -149,14 +157,14 @@
         </div>
         <div data-personal-panel="fichas" ${fichasTab ? '' : 'hidden'}>
             <div class="kpi-row">
-                ${kpiCard('p-drivers', 'users', fmtNum(drivers.length), 'Conductores', `${active} activos`)}
+                ${kpiCard('p-drivers', 'users', fmtNum(conductors.length), 'Conductores', `${active} activos`)}
                 ${kpiCard('p-hours', 'clock', fmtNum(stats.totals.hours) + ' h', 'Horas del mes', `Media ${fmtHours(stats.totals.assigned ? stats.totals.hours / stats.totals.assigned : 0)} por turno`)}
                 ${kpiCard('p-abs', 'calendar', String(absences.length), 'Ausencias', `${G.absenceTotal(stats.totals?.status)} días · ${stats.totals?.status?.VA || 0} VA · ${stats.totals?.status?.BA || 0} BA · ${stats.totals?.status?.AP || 0} AP · ${(stats.totals?.status?.PI || 0) + (stats.totals?.status?.PC || 0) + (stats.totals?.status?.PF || 0)} P · ${stats.totals?.status?.HS || 0} HS · ${stats.totals?.status?.HR || 0} R`)}
                 ${kpiCard('p-alerts', 'warning', String(stats.totals.high + stats.totals.medium), 'Incidencias', 'Descansos, coberturas o turnos', stats.totals.high ? 'bad' : '')}
             </div>
             <section class="panel">
                 <div class="panel-head">
-                    <div><h3>Conductores</h3><p>${drivers.length} fichas · carga de ${G.monthLabel(S.month)}</p></div>
+                    <div><h3>Personal</h3><p>${personnel.length} fichas · ${conductors.length} conductores · carga de ${G.monthLabel(S.month)}</p></div>
                     <div class="panel-actions">
                         <div class="search-box">${icon('search')}<input type="search" id="personal-search" placeholder="Buscar nombre, IDC, turno o compañero…"></div>
                         <select class="select" id="personal-status">
@@ -388,7 +396,9 @@
     function openAbsenceModal(absence) {
         const isNew = !absence;
         const a = absence || { driverId: '', from: S.month + '-01', to: S.month + '-01', type: 'VA', note: '' };
-        const drivers = G.visibleDrivers().filter((d) => d.active).sort((x, y) => G.prettyName(x.name).localeCompare(G.prettyName(y.name), 'es'));
+        const drivers = G.visibleDrivers()
+            .filter((d) => d.active && G.hasDriverRole(d))
+            .sort((x, y) => G.prettyName(x.name).localeCompare(G.prettyName(y.name), 'es'));
         const modal = G.openModal({
             title: isNew ? 'Registrar ausencia' : 'Editar ausencia',
             subtitle: 'Los días quedarán marcados en el cuadrante del mes',

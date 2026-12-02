@@ -261,8 +261,20 @@
 
     function updateChrome() {
         $$('#nav .nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === S.view));
-        $('#nav-drivers').textContent = G.visibleDrivers().length;
-        $('#nav-vehicles').textContent = G.visibleVehicles().length;
+        // Los contadores muestran disponibles/total: en Personal, los activos;
+        // en Flota, los vehículos en estado «disponible».
+        const drivers = G.visibleDrivers();
+        const activeDrivers = drivers.filter((d) => d.active).length;
+        const driversBadge = $('#nav-drivers');
+        driversBadge.textContent = `${activeDrivers}/${drivers.length}`;
+        driversBadge.title = `${activeDrivers} activos de ${drivers.length} conductores`;
+
+        const vehicles = G.visibleVehicles();
+        const availableVehicles = vehicles.filter((v) => v.status === 'disponible').length;
+        const vehiclesBadge = $('#nav-vehicles');
+        vehiclesBadge.textContent = `${availableVehicles}/${vehicles.length}`;
+        vehiclesBadge.title = `${availableVehicles} disponibles de ${vehicles.length} vehículos`;
+
         $('#nav-shifts').textContent = G.visibleShifts().length;
 
         const picker = $('#month-picker');
@@ -272,11 +284,11 @@
         const [title] = TITLES[S.view] || TITLES.cuadrante;
         $('#page-title').textContent = title;
         const absences = (G.S.db.absences || []).filter((a) => a.from.slice(0, 7) <= S.month && a.to.slice(0, 7) >= S.month);
-        const disponibles = G.S.db.vehicles.filter((v) => v.status === 'disponible').length;
+        const disponibles = availableVehicles;
         const subtitles = {
             cuadrante: `${G.monthLabel(S.month)} · ${stats.totals.assigned}/${stats.totals.need} servicios · ${stats.totals.activeDrivers} conductores`,
-            personal: `${G.visibleDrivers().length} conductores · ${absences.length} ausencias este mes`,
-            flota: `${G.visibleVehicles().length} vehículos · ${disponibles} disponibles`,
+            personal: `${drivers.length} conductores · ${absences.length} ausencias este mes`,
+            flota: `${vehicles.length} vehículos · ${disponibles} disponibles`,
             turnos: `${G.visibleShifts().length} turnos · ${G.S.db.lines.length} líneas`,
             usuarios: 'Cuentas con acceso y roles',
             resumen: `${G.monthLabel(S.month)} · ${fmtPct(stats.totals.coverage * 100)} de cobertura`,

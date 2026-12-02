@@ -5,7 +5,7 @@ declare(strict_types=1);
  * Lee la firma de la aplicación desde version.xk.
  *
  * El archivo tiene dos líneas:
- *   GesKua v.1.261130.4-b26
+ *   GesKua v.1.261202.1-b26
  *   B174M3 // XaeK
  *
  * La primera contiene el nombre y la versión; la segunda, el creador.
@@ -43,7 +43,7 @@ final class Version
         return $info;
     }
 
-    /** Línea corta para la firma: «GesKua v.1.261130.4-b26». */
+    /** Línea corta para la firma: «GesKua v.1.261202.1-b26». */
     public static function title(array $info): string
     {
         $name = (string)($info['name'] ?? '');

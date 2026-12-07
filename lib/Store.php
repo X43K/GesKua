@@ -16,8 +16,11 @@ final class Store
     /** Días que un elemento puede permanecer inactivo antes de archivarse. */
     public const INACTIVE_DAYS = 40;
     private const CSV_KEYS = ['drivers' => 'id', 'vehicles' => 'id', 'shifts' => 'code'];
-    /** Grupos 1–4, independientes del turno A/B. */
-    public const GROUP_CODES = ['1', '2', '3', '4'];
+    /** Configuración de grupos: un único grupo o varios con nombre propio. */
+    private const MAX_GROUPS = 12;
+    /** Códigos y nombres vigentes durante la petición actual. */
+    private static array $groupCodes = ['1'];
+    private static array $groupNames = ['Grupo único'];
     /** Nombres en español para los archivos de los meses cerrados. */
     private const MONTH_NAMES = [
         'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
@@ -86,16 +89,175 @@ final class Store
         return self::LEGACY_STATUS[$value] ?? $value;
     }
 
-    /** Grupo principal válido (1–4) o cadena vacía. */
+    /**
+     * Códigos vigentes (1..N) según la configuración normalizada de grupos.
+     *
+     * @return list<string>
+     */
+    public static function groupCodesForSettings(array $groups): array
+    {
+        $count = count((array)($groups['names'] ?? []));
+        $count = max(1, min(self::MAX_GROUPS, $count));
+        $codes = [];
+        for ($i = 1; $i <= $count; $i++) {
+            $codes[] = (string)$i;
+        }
+        return $codes;
+    }
+
+    /** Fija los códigos y nombres de grupo que se usan en esta petición. */
+    public static function useGroupSettings(array $groups): void
+    {
+        self::$groupCodes = self::groupCodesForSettings($groups);
+        $names = array_values((array)($groups['names'] ?? []));
+        self::$groupNames = [];
+        foreach (self::$groupCodes as $index => $code) {
+            $name = trim((string)($names[$index] ?? ''));
+            self::$groupNames[] = $name !== '' ? $name : 'Grupo ' . $code;
+        }
+    }
+
+    /**
+     * Migra la configuración antigua (grupos 1–4 fijos) o normaliza la nueva.
+     * En un grupo único solo se conserva el primer nombre; en multigrupo hacen
+     * falta al menos dos.
+     */
+    public static function normaliseGroupSettings(mixed $raw, array $db): array
+    {
+        $fallback = self::legacyGroupSettings($db);
+        if (!is_array($raw)) {
+            return $fallback;
+        }
+
+        $mode = (string)($raw['mode'] ?? $fallback['mode']);
+        $mode = $mode === 'multi' ? 'multi' : 'single';
+        $input = $raw['names'] ?? null;
+        if (!is_array($input) || !$input) {
+            $input = $fallback['names'];
+        }
+
+        $names = [];
+        $seen = [];
+        foreach (array_values($input) as $index => $value) {
+            $name = trim((string)$value);
+            if ($name === '') {
+                $name = 'Grupo ' . ($index + 1);
+            }
+            // Un nombre puramente numérico se confundiría con un código de
+            // grupo; se muestra como «Grupo 2», «Grupo 3»…
+            if (preg_match('/^\d+$/', $name) === 1) {
+                $name = 'Grupo ' . $name;
+            }
+            $name = mb_substr($name, 0, 40, 'UTF-8');
+            // Evita dos grupos con la misma etiqueta: la selección sería ambigua.
+            $base = $name;
+            $suffix = 2;
+            while (isset($seen[mb_strtolower($name, 'UTF-8')])) {
+                $suffixText = ' ' . $suffix++;
+                $name = mb_substr($base, 0, 40 - mb_strlen($suffixText, 'UTF-8'), 'UTF-8') . $suffixText;
+            }
+            $seen[mb_strtolower($name, 'UTF-8')] = true;
+            $names[] = $name;
+            if (count($names) >= self::MAX_GROUPS) {
+                break;
+            }
+        }
+        if (!$names) {
+            $names = ['Grupo 1'];
+        }
+        if ($mode === 'single') {
+            $names = [$names[0]];
+        } elseif (count($names) < 2) {
+            $mode = 'single';
+        }
+        return ['mode' => $mode, 'names' => array_values($names)];
+    }
+
+    /**
+     * Configuración heredada: conserva los grupos que ya estuvieran en uso y,
+     * si no hay ninguno, empieza con un único grupo.
+     */
+    private static function legacyGroupSettings(array $db): array
+    {
+        $max = 0;
+        $scan = static function (mixed $value) use (&$max): void {
+            $items = is_array($value) ? $value : (preg_split('/[|,;]/', (string)$value) ?: []);
+            foreach ($items as $item) {
+                $text = trim((string)$item);
+                if (ctype_digit($text) && (int)$text > $max) {
+                    $max = (int)$text;
+                }
+            }
+        };
+        foreach ((array)($db['drivers'] ?? []) as $driver) {
+            $scan($driver['primaryGroup'] ?? '');
+            $scan($driver['secondaryGroups'] ?? []);
+        }
+        foreach ((array)($db['lines'] ?? []) as $line) {
+            $scan($line['primaryGroup'] ?? '');
+            $scan($line['secondaryGroups'] ?? []);
+        }
+        $max = min($max, self::MAX_GROUPS);
+        if ($max <= 1) {
+            return ['mode' => 'single', 'names' => [$max === 1 ? 'Grupo 1' : 'Grupo único']];
+        }
+        $names = [];
+        for ($i = 1; $i <= $max; $i++) {
+            $names[] = 'Grupo ' . $i;
+        }
+        return ['mode' => 'multi', 'names' => $names];
+    }
+
+    /** Aplica los códigos vigentes a todas las fichas y líneas. */
+    public static function normaliseGroupFields(array &$db): void
+    {
+        if (isset($db['drivers']) && is_array($db['drivers'])) {
+            foreach ($db['drivers'] as &$driver) {
+                if (!is_array($driver)) {
+                    continue;
+                }
+                $driver['primaryGroup'] = self::normaliseGroup($driver['primaryGroup'] ?? '');
+                $driver['secondaryGroups'] = self::normaliseGroups($driver['secondaryGroups'] ?? []);
+            }
+            unset($driver);
+        }
+        if (isset($db['lines']) && is_array($db['lines'])) {
+            foreach ($db['lines'] as &$line) {
+                if (!is_array($line)) {
+                    continue;
+                }
+                $line['primaryGroup'] = self::normaliseGroup($line['primaryGroup'] ?? '');
+                $line['secondaryGroups'] = self::normaliseGroups($line['secondaryGroups'] ?? []);
+            }
+            unset($line);
+        }
+    }
+
+    /** Grupo válido por código (1..N) o por nombre configurado. */
     public static function normaliseGroup(mixed $value): string
     {
         $group = trim((string)$value);
-        return in_array($group, self::GROUP_CODES, true) ? $group : '';
+        if ($group === '') {
+            return '';
+        }
+        if (in_array($group, self::$groupCodes, true)) {
+            return $group;
+        }
+        foreach (self::$groupNames as $index => $name) {
+            if ($name !== '' && mb_strtolower($name, 'UTF-8') === mb_strtolower($group, 'UTF-8')) {
+                return (string)($index + 1);
+            }
+        }
+        return '';
     }
 
-    /** Lista de grupos válidos, sin duplicados y ordenada. */
+    /** Lista de grupos válidos, sin duplicados y en el orden configurado. */
     public static function normaliseGroups(mixed $value): array
     {
+        // Con un único grupo no tiene sentido hablar de grupos secundarios.
+        if (count(self::$groupCodes) <= 1) {
+            return [];
+        }
         $items = is_array($value) ? $value : (preg_split('/[|,;]/', (string)$value) ?: []);
         $groups = [];
         foreach ($items as $item) {
@@ -104,8 +266,7 @@ final class Store
                 $groups[] = $group;
             }
         }
-        sort($groups, SORT_STRING);
-        return array_values(array_intersect(self::GROUP_CODES, $groups));
+        return array_values(array_intersect(self::$groupCodes, $groups));
     }
 
     /**
@@ -933,6 +1094,10 @@ final class Store
         if (!isset($db['settings']) || !is_array($db['settings'])) {
             $db['settings'] = ['currentMonth' => date('Y-m'), 'maxConsecutive' => 5, 'minRest' => 12];
         }
+        // Grupos configurables: único/multigrupo y nombres propios. La
+        // migración conserva los códigos 1–4 que ya estuvieran en uso.
+        $db['settings']['groups'] = self::normaliseGroupSettings($db['settings']['groups'] ?? null, $db);
+        self::useGroupSettings($db['settings']['groups']);
         $db['settings']['exceptionDays'] = max(0, min(14, (int)($db['settings']['exceptionDays'] ?? 6)));
         $db['settings']['exceptionRest'] = max(1, min(168, (int)($db['settings']['exceptionRest'] ?? 48)));
         $db['settings']['minRest'] = max(0, min(24, (int)($db['settings']['minRest'] ?? 12)));

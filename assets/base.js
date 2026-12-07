@@ -84,14 +84,36 @@
     };
     const STATUS_ALIASES = { V: 'VA', B: 'BA', A: 'AP', P: 'PI', R: 'HR' };
     const STATUS_ABSENCE = ['VA', 'BA', 'AP', 'PI', 'PC', 'PF', 'HS', 'HR'];
-    const GROUP_CODES = ['1', '2', '3', '4'];
-    const normaliseGroup = (value) => {
-        const text = String(value ?? '').trim();
-        return GROUP_CODES.includes(text) ? text : '';
+    const LEGACY_GROUP_NAMES = ['Grupo 1', 'Grupo 2', 'Grupo 3', 'Grupo 4'];
+    /* Configuración vigente de grupos. Se guarda en settings.groups con la
+       forma { mode: 'single'|'multi', names: ['...'] }; los códigos internos
+       siguen siendo 1..N para no romper los datos ya guardados. */
+    const groupConfig = (settings = G.S?.db?.settings) => {
+        const raw = settings?.groups;
+        let names = [];
+        if (raw && Array.isArray(raw.names)) {
+            names = raw.names.map((name) => String(name ?? '').trim()).filter(Boolean);
+        }
+        if (!names.length) {
+            names = LEGACY_GROUP_NAMES.slice();
+        } else if (raw?.mode !== 'multi' || names.length < 2) {
+            names = names.slice(0, 1);
+        }
+        const codes = names.map((_, index) => String(index + 1));
+        return { mode: names.length > 1 ? 'multi' : 'single', names, codes };
     };
-    const normaliseGroups = (value) => {
+    const normaliseGroup = (value, config = groupConfig()) => {
+        const text = String(value ?? '').trim();
+        if (text === '') return '';
+        if (config.codes.includes(text)) return text;
+        const index = config.names.findIndex((name) => name.toLocaleLowerCase('es') === text.toLocaleLowerCase('es'));
+        return index >= 0 ? String(index + 1) : '';
+    };
+    const normaliseGroups = (value, config = groupConfig()) => {
+        // Con un único grupo no existen grupos secundarios.
+        if (config.codes.length <= 1) return [];
         const list = Array.isArray(value) ? value : String(value ?? '').split(/[|,;]/);
-        return GROUP_CODES.filter((group) => list.some((item) => normaliseGroup(item) === group));
+        return config.codes.filter((group) => list.some((item) => normaliseGroup(item, config) === group));
     };
     const absenceTotal = (status) => STATUS_ABSENCE.reduce((sum, key) => sum + (Number(status?.[key]) || 0), 0);
     const normaliseStatusValue = (value) => {
@@ -115,18 +137,19 @@
     };
     const normaliseDb = (db) => {
         if (!db || typeof db !== 'object') return db;
+        const groups = groupConfig(db.settings);
         for (const key of ['drivers', 'vehicles', 'shifts']) {
             for (const entity of db[key] || []) normaliseLifecycle(entity);
         }
         for (const driver of db.drivers || []) {
-            driver.primaryGroup = normaliseGroup(driver.primaryGroup);
-            driver.secondaryGroups = normaliseGroups(driver.secondaryGroups);
+            driver.primaryGroup = normaliseGroup(driver.primaryGroup, groups);
+            driver.secondaryGroups = normaliseGroups(driver.secondaryGroups, groups);
         }
         for (const line of db.lines || []) {
-            line.primaryGroup = normaliseGroup(line.primaryGroup);
-            line.secondaryGroups = normaliseGroups(line.secondaryGroups);
+            line.primaryGroup = normaliseGroup(line.primaryGroup, groups);
+            line.secondaryGroups = normaliseGroups(line.secondaryGroups, groups);
         }
-        syncPartnerPrimaryGroups(db);
+        syncPartnerPrimaryGroups(db, groups);
         for (const a of db.absences || []) {
             a.type = normaliseStatusValue(a.type);
             if (!STATUS_ABSENCE.includes(a.type)) a.type = 'VA';
@@ -370,38 +393,41 @@
         const turn = String(driver?.turn || '');
         return turn === 'A' ? 'Turno A' : turn === 'B' ? 'Turno B' : 'Sin turno';
     };
-    const groupLabel = (group) => {
-        const code = normaliseGroup(group);
-        return code ? `Grupo ${code}` : 'Sin grupo';
+    const groupLabel = (group, config = groupConfig()) => {
+        const code = normaliseGroup(group, config);
+        if (!code) return 'Sin grupo';
+        const name = config.names[Number(code) - 1];
+        return name || `Grupo ${code}`;
     };
-    const groupOptions = (selected, blankLabel = 'Sin grupo principal') => {
-        const current = normaliseGroup(selected);
+    const groupOptions = (selected, blankLabel = 'Sin grupo principal', config = groupConfig()) => {
+        const current = normaliseGroup(selected, config);
         return `<option value="" ${current === '' ? 'selected' : ''}>${h(blankLabel)}</option>`
-            + GROUP_CODES.map((code) => `<option value="${code}" ${current === code ? 'selected' : ''}>Grupo ${code}</option>`).join('');
+            + config.codes.map((code) => `<option value="${code}" ${current === code ? 'selected' : ''}>${h(groupLabel(code, config))}</option>`).join('');
     };
-    const groupCheckboxes = (name, selected) => {
-        const values = normaliseGroups(selected);
-        return GROUP_CODES.map((code) => `<label class="auth-fuel"><input type="checkbox" name="${h(name)}" value="${code}" ${values.includes(code) ? 'checked' : ''}> Grupo ${code}</label>`).join('');
+    const groupCheckboxes = (name, selected, config = groupConfig()) => {
+        const values = normaliseGroups(selected, config);
+        return config.codes.map((code) => `<label class="auth-fuel"><input type="checkbox" name="${h(name)}" value="${code}" ${values.includes(code) ? 'checked' : ''}> ${h(groupLabel(code, config))}</label>`).join('');
     };
-    const groupsLabel = (entity) => {
+    const groupsLabel = (entity, config = groupConfig()) => {
         if (!entity) return 'Sin grupo';
-        const primary = normaliseGroup(entity.primaryGroup);
-        const secondary = normaliseGroups(entity.secondaryGroups);
+        const primary = normaliseGroup(entity.primaryGroup, config);
+        const secondary = normaliseGroups(entity.secondaryGroups, config);
         if (!primary && !secondary.length) return 'Sin grupo';
         const parts = [];
-        if (primary) parts.push(`Principal ${primary}`);
-        if (secondary.length) parts.push(`Secundarios ${secondary.join(', ')}`);
+        if (primary) parts.push(`Principal ${groupLabel(primary, config)}`);
+        if (secondary.length) parts.push(`Secundarios ${secondary.map((code) => groupLabel(code, config)).join(', ')}`);
         return parts.join(' · ');
     };
     const groupsAllow = (driver, line) => {
-        const linePrimary = normaliseGroup(line?.primaryGroup);
-        const lineSecondary = normaliseGroups(line?.secondaryGroups);
+        const config = groupConfig();
+        const linePrimary = normaliseGroup(line?.primaryGroup, config);
+        const lineSecondary = normaliseGroups(line?.secondaryGroups, config);
         if (!linePrimary && !lineSecondary.length) return true;
-        const driverGroups = normaliseGroups([normaliseGroup(driver?.primaryGroup), ...normaliseGroups(driver?.secondaryGroups)]);
-        const lineGroups = normaliseGroups([linePrimary, ...lineSecondary]);
+        const driverGroups = normaliseGroups([normaliseGroup(driver?.primaryGroup, config), ...normaliseGroups(driver?.secondaryGroups, config)], config);
+        const lineGroups = normaliseGroups([linePrimary, ...lineSecondary], config);
         return driverGroups.some((group) => lineGroups.includes(group));
     };
-    const syncPartnerPrimaryGroups = (db) => {
+    const syncPartnerPrimaryGroups = (db, config = groupConfig()) => {
         const byId = new Map();
         for (const driver of db.drivers || []) {
             const id = String(driver.id ?? '');
@@ -409,7 +435,7 @@
             byId.set(id, {
                 driver,
                 partner: String(driver.partnerId ?? ''),
-                group: normaliseGroup(driver.primaryGroup),
+                group: normaliseGroup(driver.primaryGroup, config),
             });
         }
         const done = new Set();
@@ -709,7 +735,7 @@
         driverVehicleAuthLabel, driverCanDriveVehicle, lineAllowsVehicle, lineRestrictionLabel,
         hasDriverRole, isRosterDriver, rosterDrivers, isVisibleEntity, visibleDrivers, visibleVehicles, visibleShifts,
         hasAssignmentsInMonth, monthHasAssignments, monthIsDraft, archivedDriversForMonth, driverTurnLabel, driverPartner, driverPartnerLabel,
-        GROUP_CODES, normaliseGroup, normaliseGroups, groupLabel, groupOptions, groupCheckboxes, groupsLabel, groupsAllow,
+        groupConfig, normaliseGroup, normaliseGroups, groupLabel, groupOptions, groupCheckboxes, groupsLabel, groupsAllow,
         syncPartnerPrimaryGroups,
         vehicleById, activeVehicleById, shiftVehicleFor, shiftLineFor, vehicleAssignmentFor, checkAssignment, effectiveVehicleFor,
         absenceFor, maxConsecutive, exceptionDays, exceptionRestMin, minRestMin,

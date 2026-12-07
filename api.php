@@ -242,6 +242,11 @@ try {
     if ($action === 'unlockUser' && !$canUnlockUsers) {
         respond(['ok' => false, 'error' => 'Tu cuenta no puede desbloquear usuarios.'], 403);
     }
+    // La configuración de grupos la pueden preparar superadministrador,
+    // administrador y colaborador; el lector solo consulta.
+    if ($action === 'saveGroups' && !in_array($role, ['admin', 'editor', 'colaborador'], true)) {
+        respond(['ok' => false, 'error' => 'Tu cuenta no puede configurar los grupos.'], 403);
+    }
     // La importación del cuadrante en Excel queda reservada a administradores.
     if ($action === 'importSchedule' && !$canUnlockUsers) {
         respond(['ok' => false, 'error' => 'Solo los administradores pueden importar el cuadrante.'], 403);
@@ -280,13 +285,13 @@ try {
 
     // El colaborador puede preparar los datos y generar cada mes una sola vez.
     // En cuanto ese mes tiene turnos asignados queda bloqueado también por API:
-    // no puede editar, limpiar ni volver a autoasignarlo. Ajustes es siempre de
-    // solo lectura para este rol, incluso en un mes todavía sin asignar.
+    // no puede editar, limpiar ni volver a autoasignarlo. En Ajustes solo puede
+    // cambiar la configuración de grupos; el resto es de solo lectura.
     if ((string)($user['role'] ?? '') === 'colaborador') {
-        $collaboratorAllowed = ['bootstrap', 'logout', 'changeCredentials', 'session', 'setCurrentMonth', 'finalizeMonth', 'checkUpdate', 'getArchivedMonth'];
+        $collaboratorAllowed = ['bootstrap', 'logout', 'changeCredentials', 'session', 'setCurrentMonth', 'finalizeMonth', 'checkUpdate', 'getArchivedMonth', 'saveGroups'];
         $collaboratorSettingsDenied = ['saveSettings', 'saveHolidays', 'saveNeeds', 'reset'];
         if (in_array($action, $collaboratorSettingsDenied, true)) {
-            respond(['ok' => false, 'error' => 'Tu cuenta solo puede consultar los ajustes; no puede modificarlos.'], 403);
+            respond(['ok' => false, 'error' => 'Tu cuenta puede consultar los ajustes y cambiar los grupos, pero no modificar estas reglas.'], 403);
         }
         if (!in_array($action, $collaboratorAllowed, true)) {
             $db = $store->load();
@@ -1107,6 +1112,22 @@ try {
             $db['settings']['freeDaysByMonth'] = $freeDays;
             $store->write($db);
             respond(['ok' => true, 'db' => $db]);
+        }
+
+        case 'saveGroups': {
+            $data = $input['groups'] ?? null;
+            if (!is_array($data)) {
+                respond(['ok' => false, 'error' => 'Configuración de grupos no válida.'], 400);
+            }
+            $db = $store->load();
+            $groups = Store::normaliseGroupSettings($data, $db);
+            $db['settings']['groups'] = $groups;
+            Store::useGroupSettings($groups);
+            // Si se reducen los grupos, las fichas y líneas de los grupos
+            // eliminados quedan sin grupo en lugar de conservar un código inválido.
+            Store::normaliseGroupFields($db);
+            $store->write($db);
+            respond(['ok' => true, 'db' => $db, 'groups' => $groups]);
         }
 
         case 'saveAbsence': {

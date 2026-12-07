@@ -569,8 +569,8 @@
                 role: d.role || 'Conductor', active: d.active, phone: d.phone || '', license: d.license || '',
                 since: d.since || '', notes: d.notes || '', authorizedFuels: d.authorizedFuels || [],
                 maxVehicleSize: d.maxVehicleSize || 0, allowsArticulated: !!d.allowsArticulated,
-                turn: d.turn || '', primaryGroup: G.normaliseGroup(d.primaryGroup),
-                secondaryGroups: G.normaliseGroups(d.secondaryGroups), partnerId: d.partnerId || '',
+                turn: d.turn || '', primaryGroup: G.normaliseGroup(d.primaryGroup) ? G.groupLabel(d.primaryGroup) : '',
+                secondaryGroups: G.normaliseGroups(d.secondaryGroups).map((code) => G.groupLabel(code)), partnerId: d.partnerId || '',
             }));
         }
         if (kind === 'vehicles') {
@@ -847,7 +847,7 @@
             e.preventDefault();
             e.stopImmediatePropagation();
             const message = lockedSettings && G.isColaborador
-                ? 'Los ajustes son de solo lectura para tu cuenta.'
+                ? 'Puedes cambiar los grupos; el resto de ajustes es de solo lectura para tu cuenta.'
                 : (G.isArchivedMonth?.(S.month)
                     ? 'Este mes está cerrado y archivado; solo el superadministrador puede modificarlo.'
                     : (G.isColaborador

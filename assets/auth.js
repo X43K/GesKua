@@ -245,6 +245,12 @@
         configurable: true,
         get: () => !!user && !G.isReader && !G.isColaborador,
     });
+    // Los grupos los puede preparar cualquier cuenta que no sea de solo
+    // lectura: superadministrador, administrador y colaborador.
+    Object.defineProperty(G, 'canManageGroups', {
+        configurable: true,
+        get: () => !!user && !G.isReader,
+    });
     updatePermissions();
     G.updatePermissions = updatePermissions;
     G.openProfile = openProfile;

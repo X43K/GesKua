@@ -296,6 +296,8 @@
         const d = driver || { id: '', name: '', role: 'Conductor', active: true, phone: '', license: 'D', since: '', notes: '', authorizedFuels: [], maxVehicleSize: 0, turn: '', primaryGroup: '', secondaryGroups: [], partnerId: '' };
         const fuels = G.vehicleFuels();
         const sizes = G.vehicleSizes();
+        const groupCfg = G.groupConfig();
+        const singleGroup = groupCfg.codes.length <= 1;
         const authorized = d.authorizedFuels || [];
         const maxSize = Number(d.maxVehicleSize) || 0;
         const allowsArticulated = !!d.allowsArticulated;
@@ -312,13 +314,13 @@
                 <div class="field"><label>Estado</label><label class="switch" style="height:34px"><input type="checkbox" id="drv-active" ${d.active ? 'checked' : ''}><i></i> Activo en el cuadrante</label></div>
                 <div class="field"><label>Turno</label><select id="drv-turn">${turnOptions(String(d.turn || ''))}</select></div>
                 <div class="field"><label>Compañero fijo</label><select id="drv-partner">${partnerOptions(d.id, d.partnerId)}</select></div>
-                <div class="field"><label>Grupo principal</label><select id="drv-primary-group">${G.groupOptions(d.primaryGroup)}</select>
-                    <span class="field-hint">Solo este grupo se usa al autoasignar. Si tiene compañero fijo, el grupo se aplica a los dos.</span></div>
-                <div class="field full auth-block">
+                <div class="field"><label>${singleGroup ? 'Grupo' : 'Grupo principal'}</label><select id="drv-primary-group">${G.groupOptions(d.primaryGroup)}</select>
+                    <span class="field-hint">${singleGroup ? 'El grupo configurado en Ajustes.' : 'Solo este grupo se usa al autoasignar. Si tiene compañero fijo, el grupo se aplica a los dos.'}</span></div>
+                ${singleGroup ? '' : `<div class="field full auth-block">
                     <label>Grupos secundarios</label>
                     <div class="auth-fuels">${G.groupCheckboxes('drv-secondary-group', d.secondaryGroups)}</div>
                     <p class="field-hint">Permiten trabajar líneas de esos grupos, pero nunca se autoasignan.</p>
-                </div>
+                </div>`}
                 <div class="field full auth-block">
                     <label>Autorización de vehículos</label>
                     <p class="field-hint">Marca uno o varios combustibles y el tope de metros para vehículos rígidos. Autorizar 15 m permite también 9 o 12 m, pero solo con los combustibles marcados. Los articulados se autorizan aparte. La marca y el modelo no influyen.</p>
@@ -974,7 +976,7 @@
         </div>
         <section class="panel">
             <div class="panel-head">
-                <div><h3>Restricciones por línea</h3><p>Grupos 1–4, combustibles permitidos o prohibidos y tamaños de bus admitidos</p></div>
+                <div><h3>Restricciones por línea</h3><p>Grupos configurables, combustibles permitidos o prohibidos y tamaños de bus admitidos</p></div>
                 ${G.canEdit === false ? '' : '<div class="panel-actions"><button type="button" class="btn btn-sm" data-new-line>' + icon('plus') + ' Añadir línea</button></div>'}
             </div>
             <div class="line-rule-grid">${lineCards}</div>
@@ -1040,6 +1042,8 @@
         const l = line || { code: '', name: '', color: '#64748b', fuelMode: 'all', fuelValues: [], sizeMode: 'all', sizeValues: [], maxSize: 0, primaryGroup: '', secondaryGroups: [] };
         const fuels = G.vehicleFuels();
         const sizes = G.vehicleSizes();
+        const groupCfg = G.groupConfig();
+        const singleGroup = groupCfg.codes.length <= 1;
         const modal = G.openModal({
             title: isNew ? 'Nueva línea' : `Línea ${l.code}`,
             subtitle: isNew
@@ -1049,13 +1053,13 @@
                 <div class="field"><label>Código <em>L, C o P seguido de número</em></label><input id="line-code" value="${h(l.code)}" ${isNew ? 'placeholder="L20"' : 'disabled'} autocomplete="off"></div>
                 <div class="field"><label>Nombre</label><input id="line-name" value="${h(l.name || '')}" ${isNew ? 'placeholder="Línea 20"' : ''}></div>
                 <div class="field"><label>Color</label><input id="line-color" type="color" value="${h(l.color || '#64748b')}"></div>
-                <div class="field"><label>Grupo principal</label><select id="line-primary-group">${G.groupOptions(l.primaryGroup, 'Sin grupo (sin restricción)')}</select>
-                    <span class="field-hint">La autoasignación solo compara este grupo con el principal del conductor.</span></div>
-                <div class="field full rule-block">
+                <div class="field"><label>${singleGroup ? 'Grupo' : 'Grupo principal'}</label><select id="line-primary-group">${G.groupOptions(l.primaryGroup, 'Sin grupo (sin restricción)')}</select>
+                    <span class="field-hint">${singleGroup ? 'El grupo configurado en Ajustes.' : 'La autoasignación solo compara este grupo con el principal del conductor.'}</span></div>
+                ${singleGroup ? '' : `<div class="field full rule-block">
                     <label>Grupos secundarios</label>
                     <div class="auth-fuels">${G.groupCheckboxes('line-secondary-group', l.secondaryGroups)}</div>
                     <p class="field-hint">Un conductor con cualquiera de estos grupos puede trabajar la línea a mano. Sin grupos, la línea no restringe.</p>
-                </div>
+                </div>`}
                 <div class="field full rule-block">
                     <label>Combustibles</label>
                     <select id="line-fuel-mode">

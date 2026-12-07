@@ -194,6 +194,77 @@
        AJUSTES
        ====================================================================== */
 
+    /* ======================================================================
+       GRUPOS
+       ====================================================================== */
+
+    const GROUP_LIMIT = 12;
+
+    function groupUsage(code) {
+        let people = 0;
+        let lines = 0;
+        for (const driver of S.db?.drivers || []) {
+            if (G.normaliseGroup(driver.primaryGroup) === code
+                || G.normaliseGroups(driver.secondaryGroups).includes(code)) people++;
+        }
+        for (const line of S.db?.lines || []) {
+            if (G.normaliseGroup(line.primaryGroup) === code
+                || G.normaliseGroups(line.secondaryGroups).includes(code)) lines++;
+        }
+        return `${people} ficha${people === 1 ? '' : 's'} · ${lines} línea${lines === 1 ? '' : 's'}`;
+    }
+
+    function groupNameFields(names, editable) {
+        return names.map((name, index) => `<div class="field">
+            <label>Nombre del grupo ${index + 1}</label>
+            <input data-group-name="${index}" maxlength="40" value="${h(name)}" ${editable ? '' : 'readonly'}>
+            <span class="field-hint">${h(groupUsage(String(index + 1)))}</span>
+        </div>`).join('');
+    }
+
+    function readGroupNames() {
+        return $$('[data-group-name]', $('#view')).map((input) => input.value.trim());
+    }
+
+    function paintGroupNames(names, editable) {
+        const box = $('#set-group-names');
+        if (box) box.innerHTML = groupNameFields(names, editable);
+    }
+
+    function askGroupCount(current = 2) {
+        return new Promise((resolve) => {
+            let done = false;
+            const finish = (value) => { if (!done) { done = true; resolve(value); } };
+            G.openModal({
+                title: 'Número de grupos',
+                subtitle: 'Vas a activar el modo multigrupo',
+                body: `<div class="field">
+                    <label for="ask-group-count">¿Cuántos grupos quieres configurar?</label>
+                    <input type="number" id="ask-group-count" min="2" max="${GROUP_LIMIT}" step="1" value="${Math.max(2, Math.min(GROUP_LIMIT, current))}">
+                    <span class="field-hint">Podrás ponerles nombre propio después. Se admiten entre 2 y ${GROUP_LIMIT} grupos.</span>
+                </div>`,
+                footer: `<span class="spacer"></span>
+                    <button type="button" class="btn" data-cancel>Cancelar</button>
+                    <button type="button" class="btn btn-primary" data-accept>Continuar</button>`,
+                onClose: () => finish(null),
+                onMount: (card, close) => {
+                    const input = card.querySelector('#ask-group-count');
+                    card.querySelector('[data-cancel]').addEventListener('click', () => { finish(null); close(); });
+                    card.querySelector('[data-accept]').addEventListener('click', () => {
+                        const value = Math.trunc(Number(input.value));
+                        if (!Number.isFinite(value) || value < 2 || value > GROUP_LIMIT) {
+                            G.toast(`Indica un número entre 2 y ${GROUP_LIMIT}.`, 'bad');
+                            input.focus();
+                            return;
+                        }
+                        finish(value);
+                        close();
+                    });
+                },
+            });
+        });
+    }
+
     function renderAjustes() {
         const settings = S.db.settings || {};
         const general = Number(settings.maxConsecutive) || 5;
@@ -207,6 +278,8 @@
             .sort((a, b) => a.date.localeCompare(b.date));
         const monthAssignments = Object.keys(S.db.assignments?.[S.month] || {}).length;
         const holidaysMonth = holidays.filter((h) => h.date.slice(0, 7) === S.month);
+        const groups = G.groupConfig();
+        const canGroups = G.canManageGroups !== false;
 
         // Las necesidades llegan calculadas desde el servidor a partir de los turnos.
         // En laborables un turno puede prestarse solo algunos días, así que se
@@ -310,6 +383,29 @@
             </section>
         </div>
         <section class="panel" style="margin-top:12px">
+            <div class="panel-head"><div><h3>Grupos del personal y las líneas</h3><p>Un grupo único o varios grupos con nombre propio.</p></div>
+                <div class="panel-actions"><span class="tag info">${groups.names.length === 1 ? 'Único grupo' : 'Multigrupo'}</span></div></div>
+            <div class="modal-body">
+                <div class="form-grid">
+                    <div class="field"><label>Configuración</label>
+                        <select id="set-group-mode" ${canGroups ? '' : 'disabled'}>
+                            <option value="single" ${groups.mode === 'single' ? 'selected' : ''}>Único grupo</option>
+                            <option value="multi" ${groups.mode === 'multi' ? 'selected' : ''}>Multigrupo</option>
+                        </select>
+                        <span class="field-hint">El modo multigrupo pregunta cuántos grupos quieres y permite ponerles nombre.</span>
+                    </div>
+                    <div class="field" id="group-count-field" style="${groups.mode === 'multi' ? '' : 'display:none'}">
+                        <label>¿Cuántos grupos?</label>
+                        <input type="number" id="set-group-count" min="2" max="${GROUP_LIMIT}" step="1" value="${Math.max(2, groups.names.length)}" ${canGroups ? '' : 'readonly'}>
+                        <span class="field-hint">Entre 2 y ${GROUP_LIMIT} grupos.</span>
+                    </div>
+                </div>
+                <div class="form-grid" id="set-group-names" style="margin-top:8px">${groupNameFields(groups.names, canGroups)}</div>
+                <p class="field-hint" style="margin-top:8px">Estos nombres aparecen al editar fichas de personal y líneas. Si reduces el número de grupos, las fichas y líneas que tuvieran un grupo eliminado quedarán sin grupo.</p>
+                ${canGroups ? '<div style="margin-top:12px"><button type="button" class="btn btn-primary btn-sm" data-save-groups>Guardar grupos</button></div>' : ''}
+            </div>
+        </section>
+        <section class="panel" style="margin-top:12px">
             <div class="panel-head"><div><h3>Festivos de ${G.monthLabel(S.month)}</h3><p>Los festivos se tratan como domingo en el cuadrante.</p></div>
                 <div class="panel-actions"><span class="tag info">${holidaysMonth.length} este mes</span></div></div>
             <div class="modal-body">
@@ -378,6 +474,39 @@
                     S.rev++;
                     G.render();
                     G.toast('Días libres actualizados');
+                } catch (err) { G.toast('No se pudo guardar: ' + err.message, 'bad'); }
+                return;
+            }
+
+            if (e.target.closest('[data-save-groups]')) {
+                if (G.canManageGroups === false) {
+                    G.toast('Tu cuenta es de solo lectura.', 'bad');
+                    return;
+                }
+                const mode = $('#set-group-mode').value === 'multi' ? 'multi' : 'single';
+                const countInput = $('#set-group-count');
+                const count = mode === 'single'
+                    ? 1
+                    : Math.max(2, Math.min(GROUP_LIMIT, Math.trunc(Number(countInput?.value)) || 2));
+                const current = readGroupNames();
+                const names = Array.from({ length: count }, (_, index) => current[index] || `Grupo ${index + 1}`);
+                const seen = new Set();
+                for (const name of names) {
+                    const key = name.toLocaleLowerCase('es');
+                    if (seen.has(key)) {
+                        G.toast('Los nombres de los grupos deben ser distintos.', 'bad');
+                        return;
+                    }
+                    seen.add(key);
+                }
+                try {
+                    const res = await G.api('saveGroups', { groups: { mode, names } });
+                    S.db = res.db;
+                    G.buildIndexes();
+                    S.cache = null;
+                    S.rev++;
+                    G.render();
+                    G.toast('Grupos actualizados');
                 } catch (err) { G.toast('No se pudo guardar: ' + err.message, 'bad'); }
                 return;
             }
@@ -486,6 +615,36 @@
                     G.render();
                     G.toast('Plantilla vacía restaurada');
                 } catch (err) { G.toast('No se pudo restaurar: ' + err.message, 'bad'); }
+            }
+        };
+
+        view.onchange = async (e) => {
+            if (G.canManageGroups === false) return;
+            if (e.target.id === 'set-group-mode') {
+                const previous = readGroupNames();
+                if (e.target.value === 'multi') {
+                    const count = await askGroupCount(Math.max(2, previous.length));
+                    if (!count) {
+                        // Cancelar la pregunta deja el modo como estaba.
+                        e.target.value = 'single';
+                        $('#group-count-field').style.display = 'none';
+                        paintGroupNames(previous.slice(0, 1), true);
+                        return;
+                    }
+                    $('#set-group-count').value = String(count);
+                    $('#group-count-field').style.display = '';
+                    paintGroupNames(Array.from({ length: count }, (_, index) => previous[index] || `Grupo ${index + 1}`), true);
+                } else {
+                    $('#group-count-field').style.display = 'none';
+                    paintGroupNames(previous.slice(0, 1), true);
+                }
+                return;
+            }
+            if (e.target.id === 'set-group-count') {
+                const count = Math.max(2, Math.min(GROUP_LIMIT, Math.trunc(Number(e.target.value)) || 2));
+                e.target.value = String(count);
+                const previous = readGroupNames();
+                paintGroupNames(Array.from({ length: count }, (_, index) => previous[index] || `Grupo ${index + 1}`), true);
             }
         };
     }

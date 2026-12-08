@@ -6,6 +6,8 @@
 
     const { S, $, $$, h, icon, fmtNum, fmtPct, fmtHours, pad2, MONTHS, STATUS, KIND_LABEL } = G;
     const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    // Evita que se lancen varias autoasignaciones seguidas por impaciencia.
+    let autoRunning = false;
 
     /* ---------- Paleta ----------------------------------------------------- */
 
@@ -168,13 +170,19 @@
         const rows = drivers.map((driver, idx) => {
             const st = stats.driverStats.get(String(driver.id)) || { work: 0 };
             const search = norm(`${driver.name} ${driver.id}`);
+            const groupColor = G.groupColorFor(driver);
+            // Solo el nombre y el IDC llevan el color del grupo; el fondo se
+            // tiñe suave y el texto se oscurece para que siga siendo legible.
+            const groupStyle = groupColor
+                ? ` style="color:${h(G.darken(groupColor, 0.32))};background:${h(G.tint(groupColor, 0.18))};border-radius:4px;padding:1px 5px"`
+                : '';
             const cells = days.map((date) => G.cellMarkup(G.getValAt(driver.id, date), date, driver.id)).join('');
             return `<tr data-driver="${h(driver.id)}" data-search="${h(search)}" class="${G.dayKind(days[0]) === 'sab' ? '' : ''}">
                 <td class="driver-cell">
                     <div class="driver-line">
                         <span class="avatar ${idx % 2 ? 'alt' : ''}">${h(G.initials(driver.name))}</span>
-                        <span class="driver-name" title="${h(driver.name)}">${h(G.prettyName(driver.name))}</span>
-                        <span class="driver-meta" title="${st.work} turnos · ${fmtHours(st.hours)}">${driver.id}${driver.deepInactive ? ' · archivado' : ''}</span>
+                        <span class="driver-name" title="${h(driver.name)}"${groupStyle}>${h(G.prettyName(driver.name))}</span>
+                        <span class="driver-meta" title="${st.work} turnos · ${fmtHours(st.hours)}"${groupStyle}>${driver.id}${driver.deepInactive ? ' · archivado' : ''}</span>
                     </div>
                 </td>${cells}</tr>`;
         }).join('');
@@ -793,12 +801,22 @@
     /* ---------- Acciones de mes ------------------------------------------- */
 
     async function autoAssign() {
+        if (autoRunning) return;
         const ok = await G.confirmDialog('Autoasignar el mes',
             `Se generará el cuadrante completo de <b>${G.monthLabel(S.month)}</b> respetando ausencias, descansos, parejas fijas y turnos A/B. Cada conductor recibirá los ${G.freeDaysFor(S.month)} días libres del mes; el sobrante se marca como X. Solo se saltará un turno si no queda otra opción. Se reemplazará lo asignado.`,
             { confirm: 'Autoasignar', danger: false });
         if (!ok) return;
-        await G.flushPending();
+        autoRunning = true;
+        const btn = document.querySelector('[data-act="auto"]');
+        const previousLabel = btn ? btn.innerHTML : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.setAttribute('aria-busy', 'true');
+            btn.innerHTML = `${icon('sparkles')} Autoasignando…`;
+        }
+        G.showBusy(`Autoasignando ${G.monthLabel(S.month)}…`);
         try {
+            await G.flushPending();
             const res = await G.api('autoAssign', { month: S.month });
             S.db = res.db;
             G.buildIndexes();
@@ -816,6 +834,14 @@
             G.toast(parts.join(' · '));
         } catch (err) {
             G.toast('No se pudo autoasignar: ' + err.message, 'bad');
+        } finally {
+            G.hideBusy();
+            if (btn) {
+                btn.disabled = false;
+                btn.removeAttribute('aria-busy');
+                btn.innerHTML = previousLabel;
+            }
+            autoRunning = false;
         }
     }
 

@@ -84,23 +84,41 @@
     };
     const STATUS_ALIASES = { V: 'VA', B: 'BA', A: 'AP', P: 'PI', R: 'HR' };
     const STATUS_ABSENCE = ['VA', 'BA', 'AP', 'PI', 'PC', 'PF', 'HS', 'HR'];
-    const LEGACY_GROUP_NAMES = ['Grupo 1', 'Grupo 2', 'Grupo 3', 'Grupo 4'];
+    const DEFAULT_GROUP_NAMES = ['Grupo único'];
+    /* Un color por grupo; sirve para identificar el nombre y el IDC en el
+       cuadrante. Debe coincidir con la paleta del servidor. */
+    const GROUP_PALETTE = [
+        '#38bdf8', '#f472b6', '#facc15', '#4ade80', '#a78bfa', '#fb923c',
+        '#2dd4bf', '#f87171', '#60a5fa', '#c084fc', '#34d399', '#fbbf24',
+    ];
+    const normaliseGroupColor = (value, index) => {
+        const text = String(value ?? '').trim().toLowerCase();
+        return /^#[0-9a-f]{6}$/.test(text) ? text : GROUP_PALETTE[index % GROUP_PALETTE.length];
+    };
     /* Configuración vigente de grupos. Se guarda en settings.groups con la
-       forma { mode: 'single'|'multi', names: ['...'] }; los códigos internos
-       siguen siendo 1..N para no romper los datos ya guardados. */
+       forma { mode: 'single'|'multi', names: ['...'], colors: ['#...'] }; los
+       códigos internos siguen siendo 1..N para no romper los datos guardados. */
     const groupConfig = (settings = G.S?.db?.settings) => {
         const raw = settings?.groups;
+        const rawNames = raw && Array.isArray(raw.names) ? raw.names : [];
+        const rawColors = raw && Array.isArray(raw.colors) ? raw.colors : [];
         let names = [];
-        if (raw && Array.isArray(raw.names)) {
-            names = raw.names.map((name) => String(name ?? '').trim()).filter(Boolean);
-        }
+        let colors = [];
+        rawNames.forEach((value, index) => {
+            const name = String(value ?? '').trim();
+            if (!name) return;
+            names.push(name);
+            colors.push(normaliseGroupColor(rawColors[index], names.length - 1));
+        });
         if (!names.length) {
-            names = LEGACY_GROUP_NAMES.slice();
+            names = DEFAULT_GROUP_NAMES.slice();
+            colors = names.map((_, index) => normaliseGroupColor(null, index));
         } else if (raw?.mode !== 'multi' || names.length < 2) {
             names = names.slice(0, 1);
+            colors = colors.slice(0, 1);
         }
         const codes = names.map((_, index) => String(index + 1));
-        return { mode: names.length > 1 ? 'multi' : 'single', names, codes };
+        return { mode: names.length > 1 ? 'multi' : 'single', names, colors, codes };
     };
     const normaliseGroup = (value, config = groupConfig()) => {
         const text = String(value ?? '').trim();
@@ -398,6 +416,18 @@
         if (!code) return 'Sin grupo';
         const name = config.names[Number(code) - 1];
         return name || `Grupo ${code}`;
+    };
+    /* Con un único grupo no se colorea nada: se mantiene el color de serie. */
+    const groupColor = (group, config = groupConfig()) => {
+        if (config.mode !== 'multi') return '';
+        const code = normaliseGroup(group, config);
+        return code ? config.colors[Number(code) - 1] || '' : '';
+    };
+    const groupColorFor = (entity, config = groupConfig()) => {
+        const code = normaliseGroup(entity?.primaryGroup, config)
+            || normaliseGroups(entity?.secondaryGroups, config)[0]
+            || '';
+        return groupColor(code, config);
     };
     const groupOptions = (selected, blankLabel = 'Sin grupo principal', config = groupConfig()) => {
         const current = normaliseGroup(selected, config);
@@ -735,7 +765,7 @@
         driverVehicleAuthLabel, driverCanDriveVehicle, lineAllowsVehicle, lineRestrictionLabel,
         hasDriverRole, isRosterDriver, rosterDrivers, isVisibleEntity, visibleDrivers, visibleVehicles, visibleShifts,
         hasAssignmentsInMonth, monthHasAssignments, monthIsDraft, archivedDriversForMonth, driverTurnLabel, driverPartner, driverPartnerLabel,
-        groupConfig, normaliseGroup, normaliseGroups, groupLabel, groupOptions, groupCheckboxes, groupsLabel, groupsAllow,
+        groupConfig, groupPalette: GROUP_PALETTE, normaliseGroup, normaliseGroups, groupLabel, groupColor, groupColorFor, groupOptions, groupCheckboxes, groupsLabel, groupsAllow,
         syncPartnerPrimaryGroups,
         vehicleById, activeVehicleById, shiftVehicleFor, shiftLineFor, vehicleAssignmentFor, checkAssignment, effectiveVehicleFor,
         absenceFor, maxConsecutive, exceptionDays, exceptionRestMin, minRestMin,
@@ -1195,6 +1225,35 @@
         });
     }
     G.confirmPasswordAction = confirmPasswordAction;
+
+    /* ---------- Aviso de trabajo en curso ---------------------------------- */
+
+    let busyEl = null;
+    function showBusy(message = 'Procesando…') {
+        hideBusy();
+        const el = document.createElement('div');
+        el.id = 'app-busy';
+        el.className = 'app-busy';
+        el.setAttribute('role', 'status');
+        el.setAttribute('aria-live', 'polite');
+        el.innerHTML = `<div class="app-busy-card">
+            <div class="spinner" aria-hidden="true"></div>
+            <b>${h(message)}</b>
+            <span>No cierres ni recargues la página. Puede tardar unos segundos.</span>
+        </div>`;
+        document.body.appendChild(el);
+        document.body.classList.add('is-app-busy');
+        busyEl = el;
+    }
+    function hideBusy() {
+        if (busyEl) {
+            busyEl.remove();
+            busyEl = null;
+        }
+        document.body.classList.remove('is-app-busy');
+    }
+    G.showBusy = showBusy;
+    G.hideBusy = hideBusy;
 
     /* ---------- Celdas ----------------------------------------------------- */
 

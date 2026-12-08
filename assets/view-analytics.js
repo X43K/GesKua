@@ -214,10 +214,13 @@
         return `${people} ficha${people === 1 ? '' : 's'} · ${lines} línea${lines === 1 ? '' : 's'}`;
     }
 
-    function groupNameFields(names, editable) {
+    function groupNameFields(names, colors, editable) {
         return names.map((name, index) => `<div class="field">
-            <label>Nombre del grupo ${index + 1}</label>
-            <input data-group-name="${index}" maxlength="40" value="${h(name)}" ${editable ? '' : 'readonly'}>
+            <label>Grupo ${index + 1}</label>
+            <div style="display:flex;gap:8px;align-items:center">
+                <input type="color" data-group-color="${index}" value="${h(colors[index] || G.groupPalette[index % G.groupPalette.length])}" ${editable ? '' : 'disabled'} title="Color del grupo ${index + 1}" style="width:48px;height:38px;padding:2px;flex:0 0 auto">
+                <input data-group-name="${index}" maxlength="40" value="${h(name)}" ${editable ? '' : 'readonly'} aria-label="Nombre del grupo ${index + 1}">
+            </div>
             <span class="field-hint">${h(groupUsage(String(index + 1)))}</span>
         </div>`).join('');
     }
@@ -226,9 +229,17 @@
         return $$('[data-group-name]', $('#view')).map((input) => input.value.trim());
     }
 
-    function paintGroupNames(names, editable) {
+    function readGroupColors() {
+        return $$('[data-group-color]', $('#view')).map((input) => input.value);
+    }
+
+    function paintGroupNames(names, colors, editable) {
         const box = $('#set-group-names');
-        if (box) box.innerHTML = groupNameFields(names, editable);
+        if (box) box.innerHTML = groupNameFields(names, colors, editable);
+    }
+
+    function groupColorAt(colors, index) {
+        return colors[index] || G.groupPalette[index % G.groupPalette.length];
     }
 
     function askGroupCount(current = 2) {
@@ -314,6 +325,55 @@
         const plan = G.turnPlan(S.month, needTotal);
         const freeDays = G.freeDaysFor(S.month);
 
+        // Desglose por grupo: cada turno se asigna al grupo de la línea que
+        // presta ese tipo de día. Se usa la misma fórmula que el plan general.
+        const groupNeedBlock = (() => {
+            if (groups.mode !== 'multi') return '';
+            const counts = new Map(groups.codes.map((code) => [code, { lv: 0, sab: 0, dom: 0 }]));
+            const ungrouped = { lv: 0, sab: 0, dom: 0 };
+            for (const shift of S.db.shifts || []) {
+                if (!shift || shift.deepInactive) continue;
+                for (const kind of ['lv', 'sab', 'dom']) {
+                    if (!shift.variants || !shift.variants[kind]) continue;
+                    const line = G.lineFor(G.shiftLineFor(shift, kind)) || G.lineFor(shift.line);
+                    const code = G.normaliseGroup(line?.primaryGroup)
+                        || G.normaliseGroups(line?.secondaryGroups)[0]
+                        || '';
+                    const bucket = counts.get(code);
+                    if (bucket) bucket[kind]++;
+                    else ungrouped[kind]++;
+                }
+            }
+            const monthServices = (values) => dayCounts.lv * values.lv
+                + dayCounts.sab * values.sab
+                + dayCounts.dom * values.dom;
+            const row = (name, color, values) => {
+                const groupPlan = G.turnPlan(S.month, monthServices(values));
+                const dot = color
+                    ? `<span class="group-dot" style="background:${h(color)}"></span>`
+                    : '<span class="group-dot is-none"></span>';
+                return `<tr><td>${dot}${h(name)}</td><td class="num">${groupPlan.workDays}</td><td class="num"><b>${fmtNum(groupPlan.shifts)}</b></td><td class="num">${fmtNum(groupPlan.drivers)}</td><td class="num">${fmtNum(groupPlan.capacity)}</td><td class="num">${fmtNum(groupPlan.x)}</td></tr>`;
+            };
+            const rows = groups.names.map((name, index) => row(
+                name,
+                groups.colors[index] || '',
+                counts.get(groups.codes[index]) || { lv: 0, sab: 0, dom: 0 }
+            ));
+            if (monthServices(ungrouped) > 0) {
+                rows.push(row('Sin grupo', '', ungrouped));
+            }
+            return `<div class="rule-note" style="margin-top:12px">
+                <b>Necesidad por grupo en ${G.monthLabel(S.month)}</b>
+                <p>Misma fórmula que el plan general: ${plan.days} días − ${plan.free} libres = ${plan.workDays} días de trabajo. Los turnos se asignan al grupo de la línea que los presta.</p>
+                <div class="table-wrap" style="margin-top:8px">
+                    <table class="data">
+                        <thead><tr><th>Grupo</th><th class="num">Días de trabajo</th><th class="num">Turnos/mes</th><th class="num">Conductores</th><th class="num">Capacidad</th><th class="num">Jornadas X</th></tr></thead>
+                        <tbody>${rows.join('')}</tbody>
+                    </table>
+                </div>
+            </div>`;
+        })();
+
         const holidayRows = holidaysMonth.map((hol) => `<div class="holiday-row">
             <b>${h(hol.date)}</b><span>${h(hol.name || 'Festivo')}</span>
             ${G.canEditSettings === false ? '' : `<button type="button" class="icon-btn" data-del-holiday="${h(hol.date)}" title="Eliminar">${icon('trash')}</button>`}
@@ -345,6 +405,7 @@
                         <tbody>${needRows}</tbody>
                         <tfoot><tr><td colspan="3"><b>Total del mes</b></td><td class="num"><b>${fmtNum(needTotal)}</b></td></tr></tfoot>
                     </table>
+                    ${groupNeedBlock}
                 </div>
             </section>
             <section class="panel">
@@ -400,7 +461,7 @@
                         <span class="field-hint">Entre 2 y ${GROUP_LIMIT} grupos.</span>
                     </div>
                 </div>
-                <div class="form-grid" id="set-group-names" style="margin-top:8px">${groupNameFields(groups.names, canGroups)}</div>
+                <div class="form-grid" id="set-group-names" style="margin-top:8px">${groupNameFields(groups.names, groups.colors, canGroups)}</div>
                 <p class="field-hint" style="margin-top:8px">Estos nombres aparecen al editar fichas de personal y líneas. Si reduces el número de grupos, las fichas y líneas que tuvieran un grupo eliminado quedarán sin grupo.</p>
                 ${canGroups ? '<div style="margin-top:12px"><button type="button" class="btn btn-primary btn-sm" data-save-groups>Guardar grupos</button></div>' : ''}
             </div>
@@ -489,7 +550,9 @@
                     ? 1
                     : Math.max(2, Math.min(GROUP_LIMIT, Math.trunc(Number(countInput?.value)) || 2));
                 const current = readGroupNames();
+                const currentColors = readGroupColors();
                 const names = Array.from({ length: count }, (_, index) => current[index] || `Grupo ${index + 1}`);
+                const colors = Array.from({ length: count }, (_, index) => groupColorAt(currentColors, index));
                 const seen = new Set();
                 for (const name of names) {
                     const key = name.toLocaleLowerCase('es');
@@ -500,7 +563,7 @@
                     seen.add(key);
                 }
                 try {
-                    const res = await G.api('saveGroups', { groups: { mode, names } });
+                    const res = await G.api('saveGroups', { groups: { mode, names, colors } });
                     S.db = res.db;
                     G.buildIndexes();
                     S.cache = null;
@@ -622,21 +685,26 @@
             if (G.canManageGroups === false) return;
             if (e.target.id === 'set-group-mode') {
                 const previous = readGroupNames();
+                const previousColors = readGroupColors();
                 if (e.target.value === 'multi') {
                     const count = await askGroupCount(Math.max(2, previous.length));
                     if (!count) {
                         // Cancelar la pregunta deja el modo como estaba.
                         e.target.value = 'single';
                         $('#group-count-field').style.display = 'none';
-                        paintGroupNames(previous.slice(0, 1), true);
+                        paintGroupNames(previous.slice(0, 1), previousColors.slice(0, 1), true);
                         return;
                     }
                     $('#set-group-count').value = String(count);
                     $('#group-count-field').style.display = '';
-                    paintGroupNames(Array.from({ length: count }, (_, index) => previous[index] || `Grupo ${index + 1}`), true);
+                    paintGroupNames(
+                        Array.from({ length: count }, (_, index) => previous[index] || `Grupo ${index + 1}`),
+                        Array.from({ length: count }, (_, index) => groupColorAt(previousColors, index)),
+                        true
+                    );
                 } else {
                     $('#group-count-field').style.display = 'none';
-                    paintGroupNames(previous.slice(0, 1), true);
+                    paintGroupNames(previous.slice(0, 1), previousColors.slice(0, 1), true);
                 }
                 return;
             }
@@ -644,7 +712,12 @@
                 const count = Math.max(2, Math.min(GROUP_LIMIT, Math.trunc(Number(e.target.value)) || 2));
                 e.target.value = String(count);
                 const previous = readGroupNames();
-                paintGroupNames(Array.from({ length: count }, (_, index) => previous[index] || `Grupo ${index + 1}`), true);
+                const previousColors = readGroupColors();
+                paintGroupNames(
+                    Array.from({ length: count }, (_, index) => previous[index] || `Grupo ${index + 1}`),
+                    Array.from({ length: count }, (_, index) => groupColorAt(previousColors, index)),
+                    true
+                );
             }
         };
     }

@@ -1709,3 +1709,45 @@ body.role-collaborator [data-del-holiday],
 body.role-collaborator [data-save-settings],
 body.role-collaborator [data-reset-month],
 body.role-collaborator [data-reset-all] { display: none !important; }
+
+/* Punto de color de cada grupo en las tablas de Ajustes. */
+.group-dot {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    margin-right: 7px;
+    border-radius: 50%;
+    vertical-align: -1px;
+    border: 1px solid rgba(15, 23, 42, .25);
+}
+.group-dot.is-none { background: transparent; border-style: dashed; }
+
+/* Aviso bloqueante mientras la app trabaja (por ejemplo, al autoasignar).
+   Evita que se pulse varias veces el mismo botón por impaciencia. */
+.app-busy {
+    position: fixed;
+    inset: 0;
+    z-index: 4000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(8, 22, 30, .55);
+    backdrop-filter: blur(2px);
+}
+.app-busy-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    max-width: 360px;
+    padding: 26px 30px;
+    border-radius: 14px;
+    background: var(--surface, #fff);
+    box-shadow: 0 24px 60px -20px rgba(0, 0, 0, .55);
+    text-align: center;
+}
+.app-busy-card b { font-size: 15px; }
+.app-busy-card span { font-size: 12px; line-height: 1.5; color: var(--muted); }
+body.is-app-busy { cursor: progress; }
+body.is-app-busy .btn { pointer-events: none; }

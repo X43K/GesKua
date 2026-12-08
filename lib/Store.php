@@ -18,6 +18,11 @@ final class Store
     private const CSV_KEYS = ['drivers' => 'id', 'vehicles' => 'id', 'shifts' => 'code'];
     /** Configuración de grupos: un único grupo o varios con nombre propio. */
     private const MAX_GROUPS = 12;
+    /** Colores de serie, uno por cada grupo posible. */
+    private const GROUP_COLORS = [
+        '#38bdf8', '#f472b6', '#facc15', '#4ade80', '#a78bfa', '#fb923c',
+        '#2dd4bf', '#f87171', '#60a5fa', '#c084fc', '#34d399', '#fbbf24',
+    ];
     /** Códigos y nombres vigentes durante la petición actual. */
     private static array $groupCodes = ['1'];
     private static array $groupNames = ['Grupo único'];
@@ -117,6 +122,16 @@ final class Store
         }
     }
 
+    /** Color válido en formato #rrggbb o el color de serie que toque. */
+    private static function normaliseGroupColor(mixed $value, int $index): string
+    {
+        $color = strtolower(trim((string)$value));
+        if (preg_match('/^#[0-9a-f]{6}$/', $color) === 1) {
+            return $color;
+        }
+        return self::GROUP_COLORS[$index % count(self::GROUP_COLORS)];
+    }
+
     /**
      * Migra la configuración antigua (grupos 1–4 fijos) o normaliza la nueva.
      * En un grupo único solo se conserva el primer nombre; en multigrupo hacen
@@ -135,8 +150,10 @@ final class Store
         if (!is_array($input) || !$input) {
             $input = $fallback['names'];
         }
+        $inputColors = is_array($raw['colors'] ?? null) ? array_values($raw['colors']) : [];
 
         $names = [];
+        $colors = [];
         $seen = [];
         foreach (array_values($input) as $index => $value) {
             $name = trim((string)$value);
@@ -158,19 +175,23 @@ final class Store
             }
             $seen[mb_strtolower($name, 'UTF-8')] = true;
             $names[] = $name;
+            $colors[] = self::normaliseGroupColor($inputColors[$index] ?? null, $index);
             if (count($names) >= self::MAX_GROUPS) {
                 break;
             }
         }
         if (!$names) {
             $names = ['Grupo 1'];
+            $colors = [self::normaliseGroupColor($inputColors[0] ?? null, 0)];
         }
         if ($mode === 'single') {
             $names = [$names[0]];
+            $colors = [$colors[0]];
         } elseif (count($names) < 2) {
             $mode = 'single';
+            $colors = [$colors[0]];
         }
-        return ['mode' => $mode, 'names' => array_values($names)];
+        return ['mode' => $mode, 'names' => array_values($names), 'colors' => array_values($colors)];
     }
 
     /**
@@ -199,13 +220,19 @@ final class Store
         }
         $max = min($max, self::MAX_GROUPS);
         if ($max <= 1) {
-            return ['mode' => 'single', 'names' => [$max === 1 ? 'Grupo 1' : 'Grupo único']];
+            return [
+                'mode' => 'single',
+                'names' => [$max === 1 ? 'Grupo 1' : 'Grupo único'],
+                'colors' => [self::GROUP_COLORS[0]],
+            ];
         }
         $names = [];
+        $colors = [];
         for ($i = 1; $i <= $max; $i++) {
             $names[] = 'Grupo ' . $i;
+            $colors[] = self::normaliseGroupColor(null, $i - 1);
         }
-        return ['mode' => 'multi', 'names' => $names];
+        return ['mode' => 'multi', 'names' => $names, 'colors' => $colors];
     }
 
     /** Aplica los códigos vigentes a todas las fichas y líneas. */

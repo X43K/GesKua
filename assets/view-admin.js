@@ -77,6 +77,41 @@
             .sort((a, b) => a.from.localeCompare(b.from));
         const active = conductors.filter((d) => d.active).length;
 
+        // Desglose por grupo: solo tiene sentido en modo multigrupo. En modo
+        // único se mantienen los contadores generales de siempre.
+        const groupCfg = G.groupConfig();
+        const groupCounters = groupCfg.mode === 'multi' ? groupCfg.codes.map((code) => {
+            const members = conductors.filter((d) => G.normaliseGroup(d.primaryGroup, groupCfg) === code);
+            return {
+                code,
+                name: groupCfg.names[Number(code) - 1] || `Grupo ${code}`,
+                color: groupCfg.colors[Number(code) - 1],
+                active: members.filter((d) => d.active).length,
+                total: members.length,
+            };
+        }) : [];
+        const ungrouped = groupCfg.mode === 'multi'
+            ? conductors.filter((d) => !G.normaliseGroup(d.primaryGroup, groupCfg))
+            : [];
+        const groupCounterHtml = groupCfg.mode === 'multi' ? `
+            <div class="group-counters" aria-label="Conductores por grupo">
+                <span class="group-counters-title">${icon('users')} Por grupo</span>
+                ${groupCounters.map((g) => `
+                    <div class="group-counter" title="${h(g.active)} activos de ${h(g.total)} conductores en ${h(g.name)}">
+                        <span class="group-dot" style="background:${h(g.color)}"></span>
+                        <span class="group-counter-name">${h(g.name)}</span>
+                        <b>${g.active}/${g.total}</b>
+                        <small>activos</small>
+                    </div>`).join('')}
+                ${ungrouped.length ? `
+                    <div class="group-counter" title="${ungrouped.filter((d) => d.active).length} activos de ${ungrouped.length} conductores sin grupo">
+                        <span class="group-dot is-none"></span>
+                        <span class="group-counter-name">Sin grupo</span>
+                        <b>${ungrouped.filter((d) => d.active).length}/${ungrouped.length}</b>
+                        <small>activos</small>
+                    </div>` : ''}
+            </div>` : '';
+
         const rows = personnel.map((d) => {
             const st = stats.driverStats.get(String(d.id)) || { work: 0, hours: 0, rest: 0, vac: 0, sick: 0, personal: 0, maxConsec: 0, restFlags: 0, consFlags: 0, invalid: 0 };
             const incidents = st.restFlags + st.consFlags + st.invalid;
@@ -162,11 +197,12 @@
                 ${kpiCard('p-abs', 'calendar', String(absences.length), 'Ausencias', `${G.absenceTotal(stats.totals?.status)} días · ${stats.totals?.status?.VA || 0} VA · ${stats.totals?.status?.BA || 0} BA · ${stats.totals?.status?.AP || 0} AP · ${(stats.totals?.status?.PI || 0) + (stats.totals?.status?.PC || 0) + (stats.totals?.status?.PF || 0)} P · ${stats.totals?.status?.HS || 0} HS · ${stats.totals?.status?.HR || 0} R`)}
                 ${kpiCard('p-alerts', 'warning', String(stats.totals.high + stats.totals.medium), 'Incidencias', 'Descansos, coberturas o turnos', stats.totals.high ? 'bad' : '')}
             </div>
+            ${groupCounterHtml}
             <section class="panel">
                 <div class="panel-head">
                     <div><h3>Personal</h3><p>${personnel.length} fichas · ${conductors.length} conductores · carga de ${G.monthLabel(S.month)}</p></div>
                     <div class="panel-actions">
-                        <div class="search-box">${icon('search')}<input type="search" id="personal-search" placeholder="Buscar nombre, IDC, turno o compañero…"></div>
+                        <div class="search-box">${icon('search')}<input type="search" id="personal-search" placeholder="Buscar nombre, IDC, turno, grupo o compañero…"></div>
                         <select class="select" id="personal-status">
                             <option value="all">Todos</option>
                             <option value="1">Solo activos</option>
@@ -544,6 +580,7 @@
         const used = [...services.keys()].filter((id) => G.activeVehicleMap.has(id)).length;
         const types = S.db.vehicleTypes || [];
         const variantCount = types.reduce((n, t) => n + (t.variants || []).length, 0);
+        const fleetGroupMode = G.groupConfig().mode;
 
         const cards = vehicles.map((v) => {
             const list = services.get(String(v.id)) || [];
@@ -553,7 +590,9 @@
             const photo = v.photo
                 ? `<img class="fleet-photo" src="${h(v.photo)}" alt="Foto del bus ${h(v.id)}">`
                 : `<span class="fleet-photo placeholder">${icon('bus')}</span>`;
-            const search = norm(`${v.id} ${v.plate} ${v.model} ${v.kind} ${typeLabel}`);
+            const search = norm(`${v.id} ${v.plate} ${v.model} ${v.kind} ${typeLabel} ${G.groupsLabel(v)}`);
+            const hasGroup = fleetGroupMode === 'multi'
+                && !!(G.normaliseGroup(v.primaryGroup) || G.normaliseGroups(v.secondaryGroups).length);
             return `<article class="fleet-card" data-fleet="${h(v.id)}" data-search="${h(search)}" data-status="${h(v.status)}">
                 ${photo}
                 <div class="fleet-head">
@@ -561,7 +600,7 @@
                     <div class="fleet-title"><b>${h(typeLabel || v.model || 'Autobús')}</b><span>${h(v.kind || 'urbano')}${v.plate ? ' · ' + h(v.plate) : ''}</span></div>
                     ${statusTag}
                 </div>
-                <div class="fleet-meta"><span>Hoy: <b>${list.length ? G.plural(list.length, 'servicio', 'servicios') : 'sin servicio'}</b></span><span>Km: <b>${fmtNum(v.km)}</b></span></div>
+                <div class="fleet-meta"><span>Hoy: <b>${list.length ? G.plural(list.length, 'servicio', 'servicios') : 'sin servicio'}</b></span><span>Km: <b>${fmtNum(v.km)}</b></span>${hasGroup ? `<span>Grupo: <b>${h(G.groupsLabel(v))}</b></span>` : ''}</div>
                 <div class="fleet-services">
                     ${list.slice(0, 4).map((s) => `<div class="fleet-service"><span class="code">T${pad2(s.code)}</span><span>${h(s.start)}–${h(s.end)}</span><span class="muted">${h(G.prettyName(G.driverById(s.driverId)?.name))}</span></div>`).join('')}
                     ${list.length > 4 ? `<div class="fleet-service muted">+${list.length - 4} servicios más</div>` : ''}
@@ -620,7 +659,7 @@
             <div class="panel-head">
                 <div><h3>Vehículos</h3><p>Estado actual y servicios asignados</p></div>
                 <div class="panel-actions">
-                    <div class="search-box">${icon('search')}<input type="search" id="fleet-search" placeholder="Buscar bus, matrícula o modelo…"></div>
+                    <div class="search-box">${icon('search')}<input type="search" id="fleet-search" placeholder="Buscar bus, matrícula, modelo o grupo…"></div>
                     <select class="select" id="fleet-filter">
                         <option value="all">Todos</option>
                         <option value="disponible">Disponibles</option>
@@ -817,6 +856,8 @@
         const modelsForBrand = types.filter((t) => String(t.brand || '') === initialBrand);
         const initialType = initialEntry?.type?.id || modelsForBrand[0]?.id || '';
         const variantsForType = (types.find((t) => t.id === initialType)?.variants || []);
+        const groupCfg = G.groupConfig();
+        const singleGroup = groupCfg.codes.length <= 1;
 
         const modal = G.openModal({
             title: isNew ? 'Nuevo vehículo' : `Bus ${v.id}`,
@@ -837,6 +878,14 @@
                     <option value="taller" ${v.status === 'taller' ? 'selected' : ''}>En taller</option>
                     <option value="reserva" ${v.status === 'reserva' ? 'selected' : ''}>Reserva</option>
                 </select></div>
+                <div class="field"><label>Grupo principal</label><select id="veh-primary-group">${G.groupOptions(v.primaryGroup)}</select>
+                    <span class="field-hint">Grupo al que pertenece el vehículo. Sin grupo queda libre para cualquier línea.</span>
+                </div>
+                ${singleGroup ? '' : `<div class="field full auth-block">
+                    <label>Grupos secundarios</label>
+                    <div class="auth-fuels">${G.groupCheckboxes('veh-secondary-group', v.secondaryGroups)}</div>
+                    <p class="field-hint">Permiten usar el vehículo en líneas de esos grupos. Si la línea no tiene grupo, no restringe.</p>
+                </div>`}
                 <div class="field"><label>Kilómetros</label><input id="veh-km" type="number" min="0" step="1" value="${Number(v.km) || 0}"></div>
                 <div class="field"><label>Fecha de alta</label><input id="veh-since" type="date" value="${h(v.since || '')}"></div>
                 <div class="field full"><label>Notas</label><textarea id="veh-notes">${h(v.notes || '')}</textarea></div>
@@ -931,6 +980,8 @@
                                 since: card.querySelector('#veh-since').value,
                                 notes: card.querySelector('#veh-notes').value.trim(),
                                 photo,
+                                primaryGroup: card.querySelector('#veh-primary-group').value,
+                                secondaryGroups: $$('[name="veh-secondary-group"]:checked', card).map((el) => el.value),
                             },
                             originalId: isNew ? '' : v.id,
                         });

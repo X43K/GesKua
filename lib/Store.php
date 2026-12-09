@@ -235,6 +235,10 @@ final class Store
             $scan($line['primaryGroup'] ?? '');
             $scan($line['secondaryGroups'] ?? []);
         }
+        foreach ((array)($db['vehicles'] ?? []) as $vehicle) {
+            $scan($vehicle['primaryGroup'] ?? '');
+            $scan($vehicle['secondaryGroups'] ?? []);
+        }
         $max = min($max, self::MAX_GROUPS);
         if ($max <= 1) {
             return [
@@ -255,7 +259,7 @@ final class Store
         return ['mode' => 'multi', 'names' => $names, 'colors' => $colors, 'assignModes' => $assignModes];
     }
 
-    /** Aplica los códigos vigentes a todas las fichas y líneas. */
+    /** Aplica los códigos vigentes a todas las fichas, líneas y vehículos. */
     public static function normaliseGroupFields(array &$db): void
     {
         if (isset($db['drivers']) && is_array($db['drivers'])) {
@@ -277,6 +281,16 @@ final class Store
                 $line['secondaryGroups'] = self::normaliseGroups($line['secondaryGroups'] ?? []);
             }
             unset($line);
+        }
+        if (isset($db['vehicles']) && is_array($db['vehicles'])) {
+            foreach ($db['vehicles'] as &$vehicle) {
+                if (!is_array($vehicle)) {
+                    continue;
+                }
+                $vehicle['primaryGroup'] = self::normaliseGroup($vehicle['primaryGroup'] ?? '');
+                $vehicle['secondaryGroups'] = self::normaliseGroups($vehicle['secondaryGroups'] ?? []);
+            }
+            unset($vehicle);
         }
     }
 
@@ -838,6 +852,8 @@ final class Store
             'km' => $has('km') ? self::csvInt($row['km'], (int)($existing['km'] ?? 0)) : (int)($existing['km'] ?? 0),
             'since' => $has('since') ? self::csvText($row['since'], 10) : (string)($existing['since'] ?? ''),
             'notes' => $has('notes') ? self::csvText($row['notes'], 500) : (string)($existing['notes'] ?? ''),
+            'primaryGroup' => self::normaliseGroup($has('primaryGroup') ? $row['primaryGroup'] : ($existing['primaryGroup'] ?? '')),
+            'secondaryGroups' => self::normaliseGroups($has('secondaryGroups') ? $row['secondaryGroups'] : ($existing['secondaryGroups'] ?? [])),
         ];
     }
 
@@ -1238,6 +1254,8 @@ final class Store
         foreach ($db['vehicles'] as &$vehicle) {
             if (is_array($vehicle)) {
                 self::normaliseLifecycle($vehicle, $today);
+                $vehicle['primaryGroup'] = self::normaliseGroup($vehicle['primaryGroup'] ?? '');
+                $vehicle['secondaryGroups'] = self::normaliseGroups($vehicle['secondaryGroups'] ?? []);
             }
         }
         unset($vehicle);
@@ -2080,6 +2098,22 @@ final class Store
         if (!self::groupsAllow($driver, $ctx['lines'][$lineCode] ?? [], $primaryOnly)) {
             return false;
         }
+        $line = $ctx['lines'][$lineCode] ?? null;
+        // Grupos del vehículo: si el bus y la línea declaran grupos, deben
+        // coincidir. Un bus sin grupo queda libre para cualquier línea.
+        if ($line) {
+            $vehicleGroups = self::normaliseGroups(array_merge(
+                [self::normaliseGroup($vehicle['primaryGroup'] ?? '')],
+                self::normaliseGroups($vehicle['secondaryGroups'] ?? [])
+            ));
+            $lineGroups = self::normaliseGroups(array_merge(
+                [self::normaliseGroup($line['primaryGroup'] ?? '')],
+                self::normaliseGroups($line['secondaryGroups'] ?? [])
+            ));
+            if ($vehicleGroups && $lineGroups && !array_intersect($vehicleGroups, $lineGroups)) {
+                return false;
+            }
+        }
         $variant = $ctx['subtypes'][(string)($vehicle['typeId'] ?? '')] ?? null;
         if (!$variant) {
             return true; // Bus antiguo sin tipo: no se puede comprobar, se respeta.
@@ -2098,7 +2132,6 @@ final class Store
         if ($max <= 0 || $meters === null || $meters > $max) {
             return false;
         }
-        $line = $ctx['lines'][$lineCode] ?? null;
         if (!$line) {
             return true;
         }

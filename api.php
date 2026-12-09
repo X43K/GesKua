@@ -667,6 +667,8 @@ try {
                 'km' => max(0, (int)($data['km'] ?? 0)),
                 'since' => clean($data['since'] ?? '', 10),
                 'notes' => clean($data['notes'] ?? '', 500),
+                'primaryGroup' => Store::normaliseGroup($data['primaryGroup'] ?? ''),
+                'secondaryGroups' => Store::normaliseGroups($data['secondaryGroups'] ?? []),
             ];
             if ($vehicle['id'] === '') {
                 respond(['ok' => false, 'error' => 'El número de bus es obligatorio.'], 400);
@@ -675,6 +677,12 @@ try {
             $existing = $idx === null ? [] : $db['vehicles'][$idx];
             foreach (['active' => true, 'inactiveFrom' => '', 'deepInactive' => false, 'lastSeen' => ''] as $field => $default) {
                 $vehicle[$field] = $existing[$field] ?? $default;
+            }
+            if (!array_key_exists('primaryGroup', $data)) {
+                $vehicle['primaryGroup'] = Store::normaliseGroup($existing['primaryGroup'] ?? '');
+            }
+            if (!array_key_exists('secondaryGroups', $data)) {
+                $vehicle['secondaryGroups'] = Store::normaliseGroups($existing['secondaryGroups'] ?? []);
             }
             if ($idx === null) {
                 $db['vehicles'][] = $vehicle;

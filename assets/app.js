@@ -476,7 +476,7 @@
         vehicles: [
             ['id', 'Bus'], ['plate', 'Matricula'], ['model', 'Modelo'], ['kind', 'Tipo'],
             ['typeId', 'Id_variante'], ['status', 'Estado'], ['km', 'Km'], ['since', 'Antiguedad'],
-            ['notes', 'Notas'],
+            ['notes', 'Notas'], ['primaryGroup', 'Grupo_principal'], ['secondaryGroups', 'Grupos_secundarios'],
         ],
         shifts: [
             ['code', 'Codigo'], ['label', 'Turno'], ['line', 'Linea'], ['lineLabel', 'Servicio'], ['vehicle', 'Bus'],

@@ -72,7 +72,7 @@ final class Update
         return $url . (str_contains($url, '?') ? '&' : '?') . 't=' . time();
     }
 
-    /** Extrae «2.261209.1-b26» de la primera línea de version.xk. */
+    /** Extrae «2.261209.2-b26» de la primera línea de version.xk. */
     private static function parseVersionLine(string $raw): string
     {
         foreach (preg_split('/\R/', $raw) ?: [] as $line) {

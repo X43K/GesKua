@@ -462,11 +462,13 @@ try {
         case 'importCsv': {
             $kind = clean($input['kind'] ?? '', 20);
             $rows = $input['rows'] ?? null;
-            if (!in_array($kind, ['drivers', 'vehicles', 'shifts'], true) || !is_array($rows) || count($rows) > 20000) {
+            if (!in_array($kind, ['drivers', 'vehicles', 'shifts', 'lines'], true) || !is_array($rows) || count($rows) > 20000) {
                 respond(['ok' => false, 'error' => 'El CSV no es válido o tiene demasiadas filas.'], 400);
             }
             $db = $store->load();
-            $result = Store::applyCsvImport($db, $kind, array_values($rows), date('Y-m-d'));
+            $result = $kind === 'lines'
+                ? Store::applyLineImport($db, array_values($rows))
+                : Store::applyCsvImport($db, $kind, array_values($rows), date('Y-m-d'));
             $db = $result['db'];
             $store->write($db);
             respond(['ok' => true, 'db' => $db, 'result' => $result['stats']]);

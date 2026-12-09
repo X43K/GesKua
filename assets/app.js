@@ -490,10 +490,16 @@
             ['lv_lun', 'LV_LUN'], ['lv_mar', 'LV_MAR'], ['lv_mie', 'LV_MIE'],
             ['lv_jue', 'LV_JUE'], ['lv_vie', 'LV_VIE'],
         ],
+        lines: [
+            ['code', 'Codigo'], ['name', 'Nombre'], ['color', 'Color'],
+            ['primaryGroup', 'Grupo_principal'], ['secondaryGroups', 'Grupos_secundarios'],
+            ['fuelMode', 'Modo_combustibles'], ['fuelValues', 'Combustibles'],
+            ['sizeMode', 'Modo_tamanos'], ['sizeValues', 'Tamanos'], ['maxSize', 'Tope_metros'],
+        ],
     };
 
-    const CSV_LABELS = { drivers: 'fichas de personal', vehicles: 'vehículos', shifts: 'turnos' };
-    const CSV_FILES = { drivers: 'personal', vehicles: 'flota', shifts: 'turnos' };
+    const CSV_LABELS = { drivers: 'fichas de personal', vehicles: 'vehículos', shifts: 'turnos', lines: 'líneas' };
+    const CSV_FILES = { drivers: 'personal', vehicles: 'flota', shifts: 'turnos', lines: 'lineas' };
     const normHeader = (s) => String(s || '').toLowerCase().normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 
@@ -578,6 +584,20 @@
                 id: v.id, plate: v.plate || '', model: v.model || '', kind: v.kind || 'urbano',
                 typeId: v.typeId || '', status: v.status || 'disponible', km: v.km || 0,
                 since: v.since || '', notes: v.notes || '',
+                primaryGroup: G.normaliseGroup(v.primaryGroup) ? G.groupLabel(v.primaryGroup) : '',
+                secondaryGroups: G.normaliseGroups(v.secondaryGroups).map((code) => G.groupLabel(code)),
+            }));
+        }
+        if (kind === 'lines') {
+            const fuelModeLabel = { all: 'Todos', only: 'Solo', deny: 'Prohibir' };
+            const sizeModeLabel = { all: 'Todos', only: 'Solo', max: 'Máximo' };
+            return [...(S.db.lines || [])].sort(G.compareLines).map((l) => ({
+                code: l.code, name: l.name || '', color: l.color || '#64748b',
+                primaryGroup: G.normaliseGroup(l.primaryGroup) ? G.groupLabel(l.primaryGroup) : '',
+                secondaryGroups: G.normaliseGroups(l.secondaryGroups).map((code) => G.groupLabel(code)),
+                fuelMode: fuelModeLabel[l.fuelMode] || 'Todos', fuelValues: l.fuelValues || [],
+                sizeMode: sizeModeLabel[l.sizeMode] || 'Todos', sizeValues: l.sizeValues || [],
+                maxSize: Number(l.maxSize) || 0,
             }));
         }
         return G.visibleShifts().sort((a, b) => String(a.line).localeCompare(String(b.line), 'es', { numeric: true }) || a.code - b.code).map((s) => {
@@ -600,7 +620,7 @@
         });
     }
 
-    const SHEET_NAMES = { drivers: 'Personal', vehicles: 'Flota', shifts: 'Turnos' };
+    const SHEET_NAMES = { drivers: 'Personal', vehicles: 'Flota', shifts: 'Turnos', lines: 'Líneas' };
 
     function downloadBlob(blob, filename) {
         const a = document.createElement('a');
@@ -667,7 +687,10 @@
         const lvNote = kind === 'shifts'
             ? ' Las columnas <b>LV_LUN…LV_VIE</b> marcan los días laborables en que se presta cada turno (<b>1</b> sí, <b>0</b> no); una celda vacía conserva el valor actual.'
             : '';
-        const ok = await G.confirmDialog(isExcel ? 'Importar Excel' : 'Importar CSV', `Se actualizarán <b>${rows.length}</b> ${label}. La columna <b>Activo</b> manda: <b>0</b> deja inactivo y <b>1</b> reactiva. Lo que no aparezca pasa a inactivo y se archiva solo tras 40 días fuera del Excel; si reaparece recupera el estado que tenía antes de desaparecer (o el que indique la columna Activo).${lvNote}`, { confirm: 'Importar', danger: true });
+        const intro = kind === 'lines'
+            ? `Se revisarán <b>${rows.length}</b> líneas. Se identifican por la columna <b>Codigo</b>: las que ya existen se actualizan y las nuevas se crean. Las líneas que no aparezcan en el archivo se mantienen. Los códigos deben empezar por letra (L, C o P) y solo usar letras y números.`
+            : `Se actualizarán <b>${rows.length}</b> ${label}. La columna <b>Activo</b> manda: <b>0</b> deja inactivo y <b>1</b> reactiva. Lo que no aparezca pasa a inactivo y se archiva solo tras 40 días fuera del Excel; si reaparece recupera el estado que tenía antes de desaparecer (o el que indique la columna Activo).${lvNote}`;
+        const ok = await G.confirmDialog(isExcel ? 'Importar Excel' : 'Importar CSV', intro, { confirm: 'Importar', danger: true });
         if (!ok) return;
         try {
             const res = await G.api('importCsv', { kind, rows });
@@ -677,8 +700,12 @@
             S.cache = null;
             G.render();
             const r = res.result || {};
-            const unchanged = (r.updated || 0) > (r.changed || 0) ? ` · ${(r.updated || 0) - (r.changed || 0)} sin cambios` : '';
-            G.toast(`${label}: ${r.changed || 0} cambiados · ${r.created || 0} nuevos · ${r.reactivated || 0} reactivados · ${r.deactivated || 0} inactivos · ${r.archived || 0} archivados${unchanged}`);
+            if (kind === 'lines') {
+                G.toast(`Líneas: ${r.created || 0} nuevas · ${r.changed || 0} actualizadas · ${r.ignored || 0} ignoradas`);
+            } else {
+                const unchanged = (r.updated || 0) > (r.changed || 0) ? ` · ${(r.updated || 0) - (r.changed || 0)} sin cambios` : '';
+                G.toast(`${label}: ${r.changed || 0} cambiados · ${r.created || 0} nuevos · ${r.reactivated || 0} reactivados · ${r.deactivated || 0} inactivos · ${r.archived || 0} archivados${unchanged}`);
+            }
         } catch (err) {
             G.toast('No se pudo importar: ' + err.message, 'bad');
         }

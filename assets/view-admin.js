@@ -1063,7 +1063,10 @@
         <section class="panel">
             <div class="panel-head">
                 <div><h3>Restricciones por línea</h3><p>Grupos configurables, combustibles permitidos o prohibidos y tamaños de bus admitidos</p></div>
-                ${G.canEdit === false ? '' : '<div class="panel-actions"><button type="button" class="btn btn-sm" data-new-line>' + icon('plus') + ' Añadir línea</button></div>'}
+                <div class="panel-actions">
+                    ${excelButtons('lines', 'líneas', 'Excel líneas')}
+                    ${G.canEdit === false ? '' : `<button type="button" class="btn btn-sm" data-new-line>${icon('plus')} Añadir línea</button>`}
+                </div>
             </div>
             <div class="line-rule-grid">${lineCards}</div>
         </section>

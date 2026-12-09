@@ -781,6 +781,155 @@ final class Store
         return ['db' => $db, 'stats' => $stats];
     }
 
+    /**
+     * Aplica un Excel/CSV de líneas: identifica por código, actualiza las que
+     * ya existen y crea las nuevas. Las líneas ausentes no se tocan, porque el
+     * catálogo puede importarse por partes y las líneas no tienen ciclo de baja.
+     */
+    public static function applyLineImport(array $db, array $rows): array
+    {
+        $stats = [
+            'created' => 0, 'updated' => 0, 'changed' => 0,
+            'deactivated' => 0, 'reactivated' => 0, 'archived' => 0, 'ignored' => 0,
+        ];
+        $catalogFuels = self::vehicleFuels($db);
+        $index = [];
+        foreach ($db['lines'] as $i => $line) {
+            if (is_array($line)) {
+                $index[(string)($line['code'] ?? '')] = $i;
+            }
+        }
+        foreach ($rows as $row) {
+            if (!is_array($row)) {
+                $stats['ignored']++;
+                continue;
+            }
+            $code = strtoupper((string)preg_replace('/\s+/', '', self::csvText($row['code'] ?? '', 20)));
+            if ($code === '' || !preg_match('/^[A-Z][A-Z0-9]*$/', $code)) {
+                $stats['ignored']++;
+                continue;
+            }
+            $existing = isset($index[$code]) ? (array)$db['lines'][$index[$code]] : [];
+            $line = self::lineFromCsvRow($row, $existing, $code, $catalogFuels);
+            if (isset($index[$code])) {
+                if ($db['lines'][$index[$code]] != $line) {
+                    $stats['changed']++;
+                }
+                $db['lines'][$index[$code]] = $line;
+                $stats['updated']++;
+            } else {
+                $db['lines'][] = $line;
+                $index[$code] = count($db['lines']) - 1;
+                $stats['created']++;
+            }
+        }
+        return ['db' => $db, 'stats' => $stats];
+    }
+
+    /** Fila de línea del Excel: conserva lo que no venga en columnas ausentes. */
+    private static function lineFromCsvRow(array $row, array $existing, string $code, array $catalogFuels): array
+    {
+        $has = static fn(string $k): bool => self::csvHas($row, $k);
+        $name = $has('name') ? self::csvText($row['name'], 80) : (string)($existing['name'] ?? '');
+        if ($name === '') {
+            $num = (string)preg_replace('/^[A-Z]+/', '', $code);
+            $prefix = $code[0];
+            $name = $prefix === 'C' ? 'Circular ' . $num
+                : ($prefix === 'P' ? 'Periférica ' . $num : 'Línea ' . $num);
+        }
+        $color = $has('color') ? strtolower(self::csvText($row['color'], 20)) : (string)($existing['color'] ?? '#64748b');
+        if ($color !== '' && $color[0] !== '#') {
+            $color = '#' . $color;
+        }
+        if (preg_match('/^#[0-9a-f]{6}$/', $color) !== 1) {
+            $fallback = strtolower((string)($existing['color'] ?? ''));
+            $color = preg_match('/^#[0-9a-f]{6}$/', $fallback) === 1 ? $fallback : '#64748b';
+        }
+        $fuelMode = $has('fuelMode')
+            ? self::csvLineMode((string)$row['fuelMode'], ['all', 'only', 'deny'], 'all')
+            : (string)($existing['fuelMode'] ?? 'all');
+        if (!in_array($fuelMode, ['all', 'only', 'deny'], true)) {
+            $fuelMode = 'all';
+        }
+        $fuelValues = [];
+        if ($has('fuelValues')) {
+            $items = is_array($row['fuelValues']) ? $row['fuelValues'] : (preg_split('/[|,;]/', (string)$row['fuelValues']) ?: []);
+            foreach ($items as $fuel) {
+                $fuel = self::csvText($fuel, 30);
+                if ($fuel !== '' && in_array($fuel, $catalogFuels, true) && !in_array($fuel, $fuelValues, true)) {
+                    $fuelValues[] = $fuel;
+                }
+            }
+        } else {
+            $fuelValues = array_values(array_map('strval', (array)($existing['fuelValues'] ?? [])));
+        }
+        if ($fuelMode !== 'all' && !$fuelValues) {
+            $fuelMode = 'all';
+        }
+        $sizeMode = $has('sizeMode')
+            ? self::csvLineMode((string)$row['sizeMode'], ['all', 'only', 'max'], 'all')
+            : (string)($existing['sizeMode'] ?? 'all');
+        if (!in_array($sizeMode, ['all', 'only', 'max'], true)) {
+            $sizeMode = 'all';
+        }
+        $sizeValues = [];
+        if ($has('sizeValues')) {
+            $items = is_array($row['sizeValues']) ? $row['sizeValues'] : (preg_split('/[|,;]/', (string)$row['sizeValues']) ?: []);
+            foreach ($items as $value) {
+                $meters = self::csvInt($value, 0);
+                if ($meters > 0 && $meters <= 100 && !in_array($meters, $sizeValues, true)) {
+                    $sizeValues[] = $meters;
+                }
+            }
+        } else {
+            $sizeValues = array_values(array_map('intval', (array)($existing['sizeValues'] ?? [])));
+        }
+        $maxSize = $has('maxSize')
+            ? max(0, min(100, self::csvInt($row['maxSize'], 0)))
+            : max(0, min(100, (int)($existing['maxSize'] ?? 0)));
+        if ($sizeMode === 'only' && !$sizeValues) {
+            $sizeMode = 'all';
+        }
+        if ($sizeMode === 'max' && $maxSize === 0) {
+            $sizeMode = 'all';
+        }
+        return [
+            'code' => $code,
+            'name' => $name,
+            'color' => $color,
+            'fuelMode' => $fuelMode,
+            'fuelValues' => $fuelValues,
+            'sizeMode' => $sizeMode,
+            'sizeValues' => $sizeValues,
+            'maxSize' => $maxSize,
+            'primaryGroup' => self::normaliseGroup($has('primaryGroup') ? $row['primaryGroup'] : ($existing['primaryGroup'] ?? '')),
+            'secondaryGroups' => self::normaliseGroups($has('secondaryGroups') ? $row['secondaryGroups'] : ($existing['secondaryGroups'] ?? [])),
+        ];
+    }
+
+    /** Modos de restricción escritos a mano en el Excel. */
+    private static function csvLineMode(string $value, array $allowed, string $fallback): string
+    {
+        $slug = self::csvSlug($value);
+        $all = ['all', 'todos', 'todas', 'cualquiera', 'cualquier', 'sinrestriccion', 'sinrestricciones'];
+        $only = ['only', 'solo', 'solos', 'solamente', 'unicamente', 'permitidos', 'permitido', 'soloestos'];
+        $deny = ['deny', 'prohibir', 'prohibido', 'prohibidos', 'excluir', 'excluidos', 'denegar'];
+        $max = ['max', 'maximo', 'hasta', 'tope', 'hastaunmaximo'];
+        if (in_array($slug, $all, true)) {
+            return 'all';
+        }
+        if (in_array($slug, $only, true) && in_array('only', $allowed, true)) {
+            return 'only';
+        }
+        if (in_array($slug, $deny, true) && in_array('deny', $allowed, true)) {
+            return 'deny';
+        }
+        if (in_array($slug, $max, true) && in_array('max', $allowed, true)) {
+            return 'max';
+        }
+        return in_array($fallback, $allowed, true) ? $fallback : 'all';
+    }
+
     private static function driverFromCsvRow(array $row, array $existing, string $today): array
     {
         $has = static fn(string $k): bool => self::csvHas($row, $k);

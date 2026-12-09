@@ -505,6 +505,9 @@ try {
                 'primaryGroup' => Store::normaliseGroup($data['primaryGroup'] ?? ''),
                 'secondaryGroups' => Store::normaliseGroups($data['secondaryGroups'] ?? []),
                 'partnerId' => clean($data['partnerId'] ?? '', 32),
+                'fixedLine' => preg_match('/^[A-Za-z0-9._-]{1,20}$/', trim((string)($data['fixedLine'] ?? ''))) === 1
+                    ? trim((string)($data['fixedLine'] ?? ''))
+                    : '',
             ];
             if ($driver['id'] === '' || $driver['name'] === '') {
                 respond(['ok' => false, 'error' => 'El IDC y el nombre son obligatorios.'], 400);
@@ -531,6 +534,9 @@ try {
             }
             if (!array_key_exists('partnerId', $data)) {
                 $driver['partnerId'] = (string)($existing['partnerId'] ?? '');
+            }
+            if (!array_key_exists('fixedLine', $data)) {
+                $driver['fixedLine'] = (string)($existing['fixedLine'] ?? '');
             }
             if ($idx !== null && $driver['id'] !== $original) {
                 // Renombrado: actualiza también las asignaciones.
@@ -561,6 +567,7 @@ try {
                 $db['drivers'][$idx] = $driver;
             }
             $db = Store::setDriverPairing($db, $driver['id'], $driver['turn'], $driver['partnerId']);
+            Store::syncPartnerFixedLines($db, $driver['id']);
             Store::normalisePairings($db);
             $store->write($db);
             respond(['ok' => true, 'db' => $db]);

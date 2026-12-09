@@ -293,7 +293,7 @@
 
     function openDriverModal(driver) {
         const isNew = !driver;
-        const d = driver || { id: '', name: '', role: 'Conductor', active: true, phone: '', license: 'D', since: '', notes: '', authorizedFuels: [], maxVehicleSize: 0, turn: '', primaryGroup: '', secondaryGroups: [], partnerId: '' };
+        const d = driver || { id: '', name: '', role: 'Conductor', active: true, phone: '', license: 'D', since: '', notes: '', authorizedFuels: [], maxVehicleSize: 0, turn: '', primaryGroup: '', secondaryGroups: [], partnerId: '', fixedLine: '' };
         const fuels = G.vehicleFuels();
         const sizes = G.vehicleSizes();
         const groupCfg = G.groupConfig();
@@ -301,6 +301,15 @@
         const authorized = d.authorizedFuels || [];
         const maxSize = Number(d.maxVehicleSize) || 0;
         const allowsArticulated = !!d.allowsArticulated;
+        const allLines = (S.db?.lines || [])
+            .map((line) => String(line.code || '').trim())
+            .filter(Boolean)
+            .sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+        const groupOfLine = (code) => {
+            if (groupCfg.mode !== 'multi') return groupCfg.codes[0] || '1';
+            const line = G.lineFor(code);
+            return G.normaliseGroup(line?.primaryGroup) || G.normaliseGroups(line?.secondaryGroups)[0] || '';
+        };
         const modal = G.openModal({
             title: isNew ? 'Nuevo conductor' : 'Editar conductor',
             subtitle: isNew ? 'Añade una ficha a la plantilla' : `IDC ${d.id}`,
@@ -321,6 +330,11 @@
                     <div class="auth-fuels">${G.groupCheckboxes('drv-secondary-group', d.secondaryGroups)}</div>
                     <p class="field-hint">Permiten trabajar líneas de esos grupos, pero nunca se autoasignan.</p>
                 </div>`}
+                <div class="field" id="drv-fixed-line-field" style="display:none">
+                    <label>Línea fija</label>
+                    <select id="drv-fixed-line"></select>
+                    <span class="field-hint">Solo para grupos con autoasignación en línea fija. Si tiene pareja, ambos comparten línea y pareja de turnos. La pareja de turnos rota cada mes (1-2 → 3-4 → 5-6…) y dentro del mes se alternan mañana/tarde cada semana (A mañana/B tarde y a la semana siguiente al revés).</span>
+                </div>
                 <div class="field full auth-block">
                     <label>Autorización de vehículos</label>
                     <p class="field-hint">Marca uno o varios combustibles y el tope de metros para vehículos rígidos. Autorizar 15 m permite también 9 o 12 m, pero solo con los combustibles marcados. Los articulados se autorizan aparte. La marca y el modelo no influyen.</p>
@@ -342,6 +356,26 @@
                 <span class="spacer"></span><button type="button" class="btn" data-cancel>Cancelar</button>
                 <button type="button" class="btn btn-primary" data-save>Guardar</button>`,
             onMount: (card, close) => {
+                const groupSelect = card.querySelector('#drv-primary-group');
+                const lineField = card.querySelector('#drv-fixed-line-field');
+                const lineSelect = card.querySelector('#drv-fixed-line');
+                const refreshFixedLine = () => {
+                    const group = G.normaliseGroup(groupSelect.value) || (singleGroup ? groupCfg.codes[0] : '');
+                    const index = groupCfg.codes.indexOf(group);
+                    const fixed = index >= 0 && groupCfg.assignModes[index] === 'fixed';
+                    lineField.style.display = fixed ? '' : 'none';
+                    if (!fixed) {
+                        lineSelect.value = '';
+                        return;
+                    }
+                    const lines = allLines.filter((code) => groupOfLine(code) === group);
+                    const current = String(lineSelect.value || d.fixedLine || '');
+                    lineSelect.innerHTML = '<option value="">Automática</option>'
+                        + lines.map((code) => `<option value="${h(code)}">${h(code)}</option>`).join('');
+                    lineSelect.value = lines.includes(current) ? current : '';
+                };
+                groupSelect.addEventListener('change', refreshFixedLine);
+                refreshFixedLine();
                 const save = async () => {
                     const id = card.querySelector('#drv-id').value.trim();
                     const name = card.querySelector('#drv-name').value.trim();
@@ -357,6 +391,7 @@
                         primaryGroup: card.querySelector('#drv-primary-group').value,
                         secondaryGroups: $$('[name="drv-secondary-group"]:checked', card).map((el) => el.value),
                         partnerId: card.querySelector('#drv-partner').value,
+                        fixedLine: lineSelect.value,
                         authorizedFuels: $$('[data-auth-fuel]:checked', card).map((el) => el.value),
                         maxVehicleSize: Number(card.querySelector('#drv-max-size').value) || 0,
                         allowsArticulated: card.querySelector('#drv-articulated').checked,

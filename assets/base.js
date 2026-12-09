@@ -98,27 +98,37 @@
     /* Configuración vigente de grupos. Se guarda en settings.groups con la
        forma { mode: 'single'|'multi', names: ['...'], colors: ['#...'] }; los
        códigos internos siguen siendo 1..N para no romper los datos guardados. */
+    const normaliseAssignMode = (value) => String(value ?? '').trim().toLowerCase() === 'fixed' ? 'fixed' : 'correturnos';
     const groupConfig = (settings = G.S?.db?.settings) => {
         const raw = settings?.groups;
         const rawNames = raw && Array.isArray(raw.names) ? raw.names : [];
         const rawColors = raw && Array.isArray(raw.colors) ? raw.colors : [];
+        const rawModes = raw && Array.isArray(raw.assignModes) ? raw.assignModes : [];
         let names = [];
         let colors = [];
+        let assignModes = [];
         rawNames.forEach((value, index) => {
             const name = String(value ?? '').trim();
             if (!name) return;
             names.push(name);
             colors.push(normaliseGroupColor(rawColors[index], names.length - 1));
+            assignModes.push(normaliseAssignMode(rawModes[index]));
         });
         if (!names.length) {
             names = DEFAULT_GROUP_NAMES.slice();
             colors = names.map((_, index) => normaliseGroupColor(null, index));
+            assignModes = names.map(() => 'correturnos');
         } else if (raw?.mode !== 'multi' || names.length < 2) {
             names = names.slice(0, 1);
             colors = colors.slice(0, 1);
+            assignModes = assignModes.slice(0, 1);
         }
         const codes = names.map((_, index) => String(index + 1));
-        return { mode: names.length > 1 ? 'multi' : 'single', names, colors, codes };
+        return { mode: names.length > 1 ? 'multi' : 'single', names, colors, assignModes, codes };
+    };
+    const groupAssignMode = (group, config = groupConfig()) => {
+        const code = normaliseGroup(group, config);
+        return code ? config.assignModes[Number(code) - 1] || 'correturnos' : 'correturnos';
     };
     const normaliseGroup = (value, config = groupConfig()) => {
         const text = String(value ?? '').trim();
@@ -765,7 +775,7 @@
         driverVehicleAuthLabel, driverCanDriveVehicle, lineAllowsVehicle, lineRestrictionLabel,
         hasDriverRole, isRosterDriver, rosterDrivers, isVisibleEntity, visibleDrivers, visibleVehicles, visibleShifts,
         hasAssignmentsInMonth, monthHasAssignments, monthIsDraft, archivedDriversForMonth, driverTurnLabel, driverPartner, driverPartnerLabel,
-        groupConfig, groupPalette: GROUP_PALETTE, normaliseGroup, normaliseGroups, groupLabel, groupColor, groupColorFor, groupOptions, groupCheckboxes, groupsLabel, groupsAllow,
+        groupConfig, groupPalette: GROUP_PALETTE, normaliseGroup, normaliseGroups, groupLabel, groupColor, groupColorFor, groupAssignMode, groupOptions, groupCheckboxes, groupsLabel, groupsAllow,
         syncPartnerPrimaryGroups,
         vehicleById, activeVehicleById, shiftVehicleFor, shiftLineFor, vehicleAssignmentFor, checkAssignment, effectiveVehicleFor,
         absenceFor, maxConsecutive, exceptionDays, exceptionRestMin, minRestMin,

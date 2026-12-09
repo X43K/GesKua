@@ -214,15 +214,72 @@
         return `${people} ficha${people === 1 ? '' : 's'} · ${lines} línea${lines === 1 ? '' : 's'}`;
     }
 
-    function groupNameFields(names, colors, editable) {
-        return names.map((name, index) => `<div class="field">
-            <label>Grupo ${index + 1}</label>
-            <div style="display:flex;gap:8px;align-items:center">
-                <input type="color" data-group-color="${index}" value="${h(colors[index] || G.groupPalette[index % G.groupPalette.length])}" ${editable ? '' : 'disabled'} title="Color del grupo ${index + 1}" style="width:48px;height:38px;padding:2px;flex:0 0 auto">
-                <input data-group-name="${index}" maxlength="40" value="${h(name)}" ${editable ? '' : 'readonly'} aria-label="Nombre del grupo ${index + 1}">
-            </div>
-            <span class="field-hint">${h(groupUsage(String(index + 1)))}</span>
-        </div>`).join('');
+    /* Conductores y turnos disponibles de cada grupo. El máximo diario de
+       turnos es el número de puestos fijos que puede tener una línea fija;
+       los conductores que sobran son los residuales en correturnos. */
+    function groupAssignStats(config = G.groupConfig()) {
+        const multi = config.mode === 'multi';
+        const groupForLine = (line) => {
+            const code = G.normaliseGroup(line?.primaryGroup, config);
+            return code || (multi ? '' : '1');
+        };
+        const stats = new Map(config.codes.map((code) => [code, {
+            drivers: 0, available: 0, fixed: 0, residual: 0,
+        }]));
+        for (const driver of G.rosterDrivers()) {
+            const code = G.normaliseGroup(driver.primaryGroup, config) || (multi ? '' : '1');
+            if (stats.has(code)) stats.get(code).drivers++;
+        }
+        const shifts = (S.db?.shifts || []).filter((shift) => shift && !shift.deepInactive && shift.active !== false);
+        for (const date of G.monthDays(S.month)) {
+            const kind = G.dayKind(date);
+            const counts = new Map();
+            for (const shift of shifts) {
+                if (!shift.variants || !shift.variants[kind] || !G.shiftRunsOn(shift, date, kind)) continue;
+                const line = G.lineFor(G.shiftLineFor(shift, kind)) || G.lineFor(shift.line);
+                const code = groupForLine(line);
+                if (!stats.has(code)) continue;
+                counts.set(code, (counts.get(code) || 0) + 1);
+            }
+            for (const [code, count] of counts) {
+                const entry = stats.get(code);
+                if (count > entry.available) entry.available = count;
+            }
+        }
+        for (const entry of stats.values()) {
+            entry.fixed = Math.min(entry.drivers, entry.available);
+            entry.residual = Math.max(0, entry.drivers - entry.available);
+        }
+        return stats;
+    }
+
+    function groupModeHint(code, mode, stats) {
+        if (mode !== 'fixed') {
+            return 'Correturnos: todos los conductores rotan por turnos.';
+        }
+        const entry = stats.get(code) || { drivers: 0, available: 0, fixed: 0, residual: 0 };
+        return `Línea fija: ${entry.fixed} fijos · ${entry.residual} residuales en correturnos (${entry.drivers} conductores para ${entry.available} turnos disponibles).`;
+    }
+
+    function groupNameFields(names, colors, assignModes, editable) {
+        const config = G.groupConfig();
+        const stats = groupAssignStats(config);
+        return names.map((name, index) => {
+            const mode = assignModes[index] === 'fixed' ? 'fixed' : 'correturnos';
+            return `<div class="field">
+                <label>Grupo ${index + 1}</label>
+                <div style="display:flex;gap:8px;align-items:center">
+                    <input type="color" data-group-color="${index}" value="${h(colors[index] || G.groupPalette[index % G.groupPalette.length])}" ${editable ? '' : 'disabled'} title="Color del grupo ${index + 1}" style="width:48px;height:38px;padding:2px;flex:0 0 auto">
+                    <input data-group-name="${index}" maxlength="40" value="${h(name)}" ${editable ? '' : 'readonly'} aria-label="Nombre del grupo ${index + 1}">
+                </div>
+                <label style="margin-top:8px">Autoasignación</label>
+                <select data-group-assign-mode="${index}" ${editable ? '' : 'disabled'} aria-label="Modo de autoasignación del grupo ${index + 1}">
+                    <option value="correturnos" ${mode === 'correturnos' ? 'selected' : ''}>Correturnos</option>
+                    <option value="fixed" ${mode === 'fixed' ? 'selected' : ''}>Línea fija</option>
+                </select>
+                <span class="field-hint" data-group-mode-hint="${index}">${h(groupUsage(String(index + 1)))} · ${h(groupModeHint(String(index + 1), mode, stats))}</span>
+            </div>`;
+        }).join('');
     }
 
     function readGroupNames() {
@@ -233,9 +290,13 @@
         return $$('[data-group-color]', $('#view')).map((input) => input.value);
     }
 
-    function paintGroupNames(names, colors, editable) {
+    function readGroupModes() {
+        return $$('[data-group-assign-mode]', $('#view')).map((select) => select.value === 'fixed' ? 'fixed' : 'correturnos');
+    }
+
+    function paintGroupNames(names, colors, assignModes, editable) {
         const box = $('#set-group-names');
-        if (box) box.innerHTML = groupNameFields(names, colors, editable);
+        if (box) box.innerHTML = groupNameFields(names, colors, assignModes, editable);
     }
 
     function groupColorAt(colors, index) {
@@ -328,7 +389,7 @@
         // Desglose por grupo: cada turno se asigna al grupo de la línea que
         // presta ese tipo de día. Se usa la misma fórmula que el plan general.
         const groupNeedBlock = (() => {
-            if (groups.mode !== 'multi') return '';
+            const multi = groups.mode === 'multi';
             const counts = new Map(groups.codes.map((code) => [code, { lv: 0, sab: 0, dom: 0 }]));
             const ungrouped = { lv: 0, sab: 0, dom: 0 };
             for (const shift of S.db.shifts || []) {
@@ -338,7 +399,7 @@
                     const line = G.lineFor(G.shiftLineFor(shift, kind)) || G.lineFor(shift.line);
                     const code = G.normaliseGroup(line?.primaryGroup)
                         || G.normaliseGroups(line?.secondaryGroups)[0]
-                        || '';
+                        || (multi ? '' : groups.codes[0]);
                     const bucket = counts.get(code);
                     if (bucket) bucket[kind]++;
                     else ungrouped[kind]++;
@@ -347,27 +408,36 @@
             const monthServices = (values) => dayCounts.lv * values.lv
                 + dayCounts.sab * values.sab
                 + dayCounts.dom * values.dom;
-            const row = (name, color, values) => {
+            const stats = groupAssignStats(groups);
+            const row = (name, color, values, code, index) => {
                 const groupPlan = G.turnPlan(S.month, monthServices(values));
                 const dot = color
                     ? `<span class="group-dot" style="background:${h(color)}"></span>`
                     : '<span class="group-dot is-none"></span>';
-                return `<tr><td>${dot}${h(name)}</td><td class="num">${groupPlan.workDays}</td><td class="num"><b>${fmtNum(groupPlan.shifts)}</b></td><td class="num">${fmtNum(groupPlan.drivers)}</td><td class="num">${fmtNum(groupPlan.capacity)}</td><td class="num">${fmtNum(groupPlan.x)}</td></tr>`;
+                const entry = code ? stats.get(code) : null;
+                const mode = index != null ? groups.assignModes[index] : 'correturnos';
+                const residual = entry && mode === 'fixed'
+                    ? `<b>${fmtNum(entry.residual)}</b><span class="field-hint" style="display:block">${fmtNum(entry.drivers)} − ${fmtNum(entry.available)}</span>`
+                    : '—';
+                return `<tr><td>${dot}${h(name)}</td><td class="num">${groupPlan.workDays}</td><td class="num"><b>${fmtNum(groupPlan.shifts)}</b></td><td class="num">${fmtNum(groupPlan.drivers)}</td><td class="num">${fmtNum(groupPlan.capacity)}</td><td class="num">${fmtNum(groupPlan.x)}</td><td class="num">${residual}</td></tr>`;
             };
             const rows = groups.names.map((name, index) => row(
                 name,
                 groups.colors[index] || '',
-                counts.get(groups.codes[index]) || { lv: 0, sab: 0, dom: 0 }
+                counts.get(groups.codes[index]) || { lv: 0, sab: 0, dom: 0 },
+                groups.codes[index],
+                index
             ));
             if (monthServices(ungrouped) > 0) {
-                rows.push(row('Sin grupo', '', ungrouped));
+                rows.push(row('Sin grupo', '', ungrouped, '', null));
             }
             return `<div class="rule-note" style="margin-top:12px">
-                <b>Necesidad por grupo en ${G.monthLabel(S.month)}</b>
+                <b>${multi ? 'Necesidad por grupo' : 'Necesidad del grupo'} en ${G.monthLabel(S.month)}</b>
                 <p>Misma fórmula que el plan general: ${plan.days} días − ${plan.free} libres = ${plan.workDays} días de trabajo. Los turnos se asignan al grupo de la línea que los presta.</p>
+                <p>En <b>línea fija</b>, los residuales son los conductores del grupo que no caben en los turnos disponibles: <code>conductores − turnos disponibles</code>. Los turnos disponibles son el máximo de turnos que coinciden en un mismo día. Esos residuales trabajan en correturnos.</p>
                 <div class="table-wrap" style="margin-top:8px">
                     <table class="data">
-                        <thead><tr><th>Grupo</th><th class="num">Días de trabajo</th><th class="num">Turnos/mes</th><th class="num">Conductores</th><th class="num">Capacidad</th><th class="num">Jornadas X</th></tr></thead>
+                        <thead><tr><th>Grupo</th><th class="num">Días de trabajo</th><th class="num">Turnos/mes</th><th class="num">Conductores</th><th class="num">Capacidad</th><th class="num">Jornadas X</th><th class="num">Residuales</th></tr></thead>
                         <tbody>${rows.join('')}</tbody>
                     </table>
                 </div>
@@ -461,7 +531,7 @@
                         <span class="field-hint">Entre 2 y ${GROUP_LIMIT} grupos.</span>
                     </div>
                 </div>
-                <div class="form-grid" id="set-group-names" style="margin-top:8px">${groupNameFields(groups.names, groups.colors, canGroups)}</div>
+                <div class="form-grid" id="set-group-names" style="margin-top:8px">${groupNameFields(groups.names, groups.colors, groups.assignModes, canGroups)}</div>
                 <p class="field-hint" style="margin-top:8px">Estos nombres aparecen al editar fichas de personal y líneas. Si reduces el número de grupos, las fichas y líneas que tuvieran un grupo eliminado quedarán sin grupo.</p>
                 ${canGroups ? '<div style="margin-top:12px"><button type="button" class="btn btn-primary btn-sm" data-save-groups>Guardar grupos</button></div>' : ''}
             </div>
@@ -551,8 +621,10 @@
                     : Math.max(2, Math.min(GROUP_LIMIT, Math.trunc(Number(countInput?.value)) || 2));
                 const current = readGroupNames();
                 const currentColors = readGroupColors();
+                const currentModes = readGroupModes();
                 const names = Array.from({ length: count }, (_, index) => current[index] || `Grupo ${index + 1}`);
                 const colors = Array.from({ length: count }, (_, index) => groupColorAt(currentColors, index));
+                const assignModes = Array.from({ length: count }, (_, index) => currentModes[index] === 'fixed' ? 'fixed' : 'correturnos');
                 const seen = new Set();
                 for (const name of names) {
                     const key = name.toLocaleLowerCase('es');
@@ -563,7 +635,7 @@
                     seen.add(key);
                 }
                 try {
-                    const res = await G.api('saveGroups', { groups: { mode, names, colors } });
+                    const res = await G.api('saveGroups', { groups: { mode, names, colors, assignModes } });
                     S.db = res.db;
                     G.buildIndexes();
                     S.cache = null;
@@ -686,13 +758,14 @@
             if (e.target.id === 'set-group-mode') {
                 const previous = readGroupNames();
                 const previousColors = readGroupColors();
+                const previousModes = readGroupModes();
                 if (e.target.value === 'multi') {
                     const count = await askGroupCount(Math.max(2, previous.length));
                     if (!count) {
                         // Cancelar la pregunta deja el modo como estaba.
                         e.target.value = 'single';
                         $('#group-count-field').style.display = 'none';
-                        paintGroupNames(previous.slice(0, 1), previousColors.slice(0, 1), true);
+                        paintGroupNames(previous.slice(0, 1), previousColors.slice(0, 1), previousModes.slice(0, 1), true);
                         return;
                     }
                     $('#set-group-count').value = String(count);
@@ -700,11 +773,12 @@
                     paintGroupNames(
                         Array.from({ length: count }, (_, index) => previous[index] || `Grupo ${index + 1}`),
                         Array.from({ length: count }, (_, index) => groupColorAt(previousColors, index)),
+                        Array.from({ length: count }, (_, index) => previousModes[index] || 'correturnos'),
                         true
                     );
                 } else {
                     $('#group-count-field').style.display = 'none';
-                    paintGroupNames(previous.slice(0, 1), previousColors.slice(0, 1), true);
+                    paintGroupNames(previous.slice(0, 1), previousColors.slice(0, 1), previousModes.slice(0, 1), true);
                 }
                 return;
             }
@@ -713,11 +787,24 @@
                 e.target.value = String(count);
                 const previous = readGroupNames();
                 const previousColors = readGroupColors();
+                const previousModes = readGroupModes();
                 paintGroupNames(
                     Array.from({ length: count }, (_, index) => previous[index] || `Grupo ${index + 1}`),
                     Array.from({ length: count }, (_, index) => groupColorAt(previousColors, index)),
+                    Array.from({ length: count }, (_, index) => previousModes[index] || 'correturnos'),
                     true
                 );
+                return;
+            }
+            if (e.target.matches('[data-group-assign-mode]')) {
+                const index = Number(e.target.dataset.groupAssignMode);
+                const hint = $(`[data-group-mode-hint="${index}"]`);
+                if (hint) {
+                    const stats = groupAssignStats();
+                    const code = String(index + 1);
+                    hint.textContent = `${groupUsage(code)} · ${groupModeHint(code, e.target.value, stats)}`;
+                }
+                return;
             }
         };
     }

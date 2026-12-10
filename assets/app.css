@@ -1722,46 +1722,58 @@ body.role-collaborator [data-reset-all] { display: none !important; }
 }
 .group-dot.is-none { background: transparent; border-style: dashed; }
 
-/* Contadores de conductores por grupo en Personal (solo multigrupo). */
-.group-counters {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
+/* Resumen por grupo en Personal (solo multigrupo): conductores, horas,
+   ausencias e incidencias, con una fila de totales. */
+.group-summary {
     margin: -2px 0 13px;
-    padding: 9px 12px;
+    padding: 10px 12px 11px;
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 11px;
     box-shadow: var(--shadow-sm);
 }
-.group-counters-title {
+.group-summary-title {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    margin-right: 2px;
+    margin-bottom: 8px;
     font-size: 12px;
     font-weight: 700;
     letter-spacing: .02em;
     text-transform: uppercase;
     color: var(--ink-2);
 }
-.group-counters-title svg { width: 15px; height: 15px; }
-.group-counter {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 6px;
-    padding: 4px 10px;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    background: var(--surface-2);
+.group-summary-title svg { width: 15px; height: 15px; }
+.group-summary-table {
+    width: 100%;
+    border-collapse: collapse;
     font-size: 12.5px;
-    color: var(--ink-2);
+}
+.group-summary-table th,
+.group-summary-table td {
+    padding: 5px 9px;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
     white-space: nowrap;
 }
-.group-counter b { color: var(--ink); font-size: 13px; }
-.group-counter small { color: var(--muted); font-size: 11px; }
-.group-counter-name { font-weight: 600; }
+.group-summary-table th {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .02em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+.group-summary-table th.num,
+.group-summary-table td.num { text-align: right; }
+.group-summary-table td b { color: var(--ink); }
+.group-summary-table tbody tr:last-child td { border-bottom: 0; }
+.group-summary-table .group-summary-total td {
+    font-weight: 700;
+    color: var(--ink);
+    background: var(--surface-2);
+}
+.group-summary-table .group-summary-total td:first-child { border-radius: 7px 0 0 7px; }
+.group-summary-table .group-summary-total td:last-child { border-radius: 0 7px 7px 0; }
 
 /* Aviso bloqueante mientras la app trabaja (por ejemplo, al autoasignar).
    Evita que se pulse varias veces el mismo botón por impaciencia. */

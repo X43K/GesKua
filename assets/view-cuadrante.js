@@ -233,8 +233,8 @@
                     <button type="button" class="icon-btn" data-act="undo" title="Deshacer (⌘Z)">${icon('undo')}</button>
                     <button type="button" class="btn btn-primary btn-sm" data-act="auto">${icon('sparkles')} Autoasignar</button>
                     <button type="button" class="btn btn-sm" data-act="clear">${icon('trash')} Limpiar</button>
-                    <button type="button" class="icon-btn" data-act="export" title="Exportar Excel">${icon('download')}</button>
-                    ${G.canImportSchedule === true ? `<label class="icon-btn" data-import-schedule title="Importar Excel del cuadrante">${icon('upload')}<input type="file" data-import-schedule-input accept=".xls,.xlsx,.xlsm,.csv,application/vnd.ms-excel,text/csv" hidden></label>` : ''}
+                    <button type="button" class="btn btn-sm" data-act="export" title="Descargar maestros del cuadrante">${icon('download')} Exportar maestros</button>
+                    ${G.canImportSchedule === true ? `<label class="btn btn-sm" data-import-schedule title="Subir maestros del cuadrante">${icon('upload')} Importar maestros<input type="file" data-import-schedule-input accept=".xls,.xlsx,.xlsm,.csv,application/vnd.ms-excel,text/csv" hidden></label>` : ''}
                     <button type="button" class="icon-btn" data-act="print" title="Imprimir">${icon('print')}</button>
                 </div>
             </div>

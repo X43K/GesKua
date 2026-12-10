@@ -18,10 +18,19 @@
         <option value="A" ${selected === 'A' ? 'selected' : ''}>Turno A</option>
         <option value="B" ${selected === 'B' ? 'selected' : ''}>Turno B</option>`;
 
-    const partnerOptions = (excludeId, selected) => {
-        // Solo los conductores/as pueden formar pareja en el cuadrante.
+    const partnerOptions = (driver, selected) => {
+        // Solo los conductores/as pueden formar pareja en el cuadrante y, por
+        // regla, una pareja no puede mezclar dos grupos distintos. Se permite
+        // elegir a alguien sin grupo: al emparejarse hereda el del compañero.
+        const excludeId = String(driver?.id || '');
+        const myGroup = G.normaliseGroup(driver?.primaryGroup);
         const list = G.visibleDrivers()
-            .filter((d) => String(d.id) !== String(excludeId) && G.hasDriverRole(d))
+            .filter((d) => String(d.id) !== excludeId && G.hasDriverRole(d))
+            .filter((d) => {
+                if (String(d.id) === String(selected)) return true;
+                const group = G.normaliseGroup(d.primaryGroup);
+                return !(myGroup && group && group !== myGroup);
+            })
             .sort((a, b) => G.prettyName(a.name).localeCompare(G.prettyName(b.name), 'es'));
         return `<option value="" ${selected ? '' : 'selected'}>Sin compañero</option>` + list.map((d) => {
             const id = String(d.id);
@@ -39,9 +48,9 @@
         </div>`;
     }
 
-    const excelButtons = (kind, label, text = 'Excel') => `
-        <button type="button" class="btn btn-sm" data-export-excel="${kind}" title="Descargar Excel de ${label.toLowerCase()}">${icon('download')} ${text}</button>
-        ${G.canEdit === false ? '' : `<label class="btn btn-sm" title="Subir Excel actualizado de ${label.toLowerCase()}">${icon('upload')} Subir Excel<input type="file" data-import-excel="${kind}" accept=".xls,.xlsx,.csv,application/vnd.ms-excel,text/xml,text/csv" hidden></label>`}`;
+    const excelButtons = (kind, label, text = 'Exportar maestros') => `
+        <button type="button" class="btn btn-sm" data-export-excel="${kind}" title="Descargar maestros de ${label.toLowerCase()}">${icon('download')} ${text}</button>
+        ${G.canEdit === false ? '' : `<label class="btn btn-sm" title="Subir maestros de ${label.toLowerCase()}">${icon('upload')} Importar maestros<input type="file" data-import-excel="${kind}" accept=".xls,.xlsx,.csv,application/vnd.ms-excel,text/xml,text/csv" hidden></label>`}`;
 
     function bindExcelButtons(view, kind) {
         $$('[data-export-excel]', view).forEach((btn) => {
@@ -77,39 +86,94 @@
             .sort((a, b) => a.from.localeCompare(b.from));
         const active = conductors.filter((d) => d.active).length;
 
-        // Desglose por grupo: solo tiene sentido en modo multigrupo. En modo
-        // único se mantienen los contadores generales de siempre.
+        // Resumen por grupo: solo tiene sentido en modo multigrupo. Además de
+        // los conductores, desglosa las horas del mes, las ausencias y las
+        // incidencias de cada grupo. En modo único se mantienen los totales
+        // generales de siempre.
         const groupCfg = G.groupConfig();
-        const groupCounters = groupCfg.mode === 'multi' ? groupCfg.codes.map((code) => {
-            const members = conductors.filter((d) => G.normaliseGroup(d.primaryGroup, groupCfg) === code);
+        const conductorIds = new Set(conductors.map((d) => String(d.id)));
+        const groupIncidents = (members) => {
+            const ids = new Set(members.map((d) => String(d.id)));
+            return stats.alerts.filter((a) => (a.sev === 'high' || a.sev === 'medium')
+                && a.driverId && ids.has(String(a.driverId))).length;
+        };
+        const summariseGroup = (members) => {
+            const ids = new Set(members.map((d) => String(d.id)));
+            let hours = 0;
+            for (const d of members) {
+                const st = stats.driverStats.get(String(d.id));
+                if (st) hours += st.hours || 0;
+            }
             return {
-                code,
-                name: groupCfg.names[Number(code) - 1] || `Grupo ${code}`,
-                color: groupCfg.colors[Number(code) - 1],
                 active: members.filter((d) => d.active).length,
                 total: members.length,
+                hours,
+                absences: absences.filter((a) => ids.has(String(a.driverId))).length,
+                incidents: groupIncidents(members),
             };
-        }) : [];
-        const ungrouped = groupCfg.mode === 'multi'
+        };
+        const groupRows = groupCfg.mode === 'multi'
+            ? groupCfg.codes.map((code) => {
+                const members = conductors.filter((d) => G.normaliseGroup(d.primaryGroup, groupCfg) === code);
+                return {
+                    name: groupCfg.names[Number(code) - 1] || `Grupo ${code}`,
+                    color: groupCfg.colors[Number(code) - 1],
+                    ungrouped: false,
+                    ...summariseGroup(members),
+                };
+            })
+            : [];
+        const ungroupedMembers = groupCfg.mode === 'multi'
             ? conductors.filter((d) => !G.normaliseGroup(d.primaryGroup, groupCfg))
             : [];
-        const groupCounterHtml = groupCfg.mode === 'multi' ? `
-            <div class="group-counters" aria-label="Conductores por grupo">
-                <span class="group-counters-title">${icon('users')} Por grupo</span>
-                ${groupCounters.map((g) => `
-                    <div class="group-counter" title="${h(g.active)} activos de ${h(g.total)} conductores en ${h(g.name)}">
-                        <span class="group-dot" style="background:${h(g.color)}"></span>
-                        <span class="group-counter-name">${h(g.name)}</span>
-                        <b>${g.active}/${g.total}</b>
-                        <small>activos</small>
-                    </div>`).join('')}
-                ${ungrouped.length ? `
-                    <div class="group-counter" title="${ungrouped.filter((d) => d.active).length} activos de ${ungrouped.length} conductores sin grupo">
-                        <span class="group-dot is-none"></span>
-                        <span class="group-counter-name">Sin grupo</span>
-                        <b>${ungrouped.filter((d) => d.active).length}/${ungrouped.length}</b>
-                        <small>activos</small>
-                    </div>` : ''}
+        if (ungroupedMembers.length) {
+            groupRows.push({ name: 'Sin grupo', color: '', ungrouped: true, ...summariseGroup(ungroupedMembers) });
+        }
+        // Incidencias de cuadrante que no dependen de un conductor concreto
+        // (coberturas, turnos duplicados…): se muestran aparte para que el
+        // total coincida con la tarjeta de Incidencias.
+        const generalIncidents = stats.alerts.filter((a) => (a.sev === 'high' || a.sev === 'medium')
+            && (!a.driverId || !conductorIds.has(String(a.driverId)))).length;
+        if (groupCfg.mode === 'multi' && generalIncidents > 0) {
+            groupRows.push({ name: 'General', color: '', general: true, active: null, total: null, hours: null, absences: null, incidents: generalIncidents });
+        }
+        const groupTotal = groupCfg.mode === 'multi' ? {
+            active,
+            total: conductors.length,
+            hours: stats.totals.hours,
+            absences: absences.length,
+            incidents: stats.totals.high + stats.totals.medium,
+        } : null;
+        const groupSummaryHtml = groupCfg.mode === 'multi' ? `
+            <div class="group-summary" aria-label="Resumen por grupo">
+                <div class="group-summary-title">${icon('users')} Resumen por grupo</div>
+                <div class="table-wrap">
+                    <table class="group-summary-table">
+                        <thead><tr>
+                            <th>Grupo</th>
+                            <th class="num">Conductores</th>
+                            <th class="num">Horas del mes</th>
+                            <th class="num">Ausencias</th>
+                            <th class="num">Incidencias</th>
+                        </tr></thead>
+                        <tbody>
+                            ${groupRows.map((g) => `<tr${g.general ? ' class="group-summary-general" title="Incidencias del cuadrante sin un conductor concreto (coberturas, turnos duplicados…)"' : ''}>
+                                <td><span class="group-dot ${g.ungrouped || g.general ? 'is-none' : ''}"${g.color ? ` style="background:${h(g.color)}"` : ''}></span>${h(g.name)}</td>
+                                <td class="num">${g.general ? '—' : `<b>${g.active}</b>/${g.total}`}</td>
+                                <td class="num">${g.general ? '—' : `${fmtNum(g.hours)} h`}</td>
+                                <td class="num">${g.general ? '—' : g.absences}</td>
+                                <td class="num">${g.incidents}</td>
+                            </tr>`).join('')}
+                            <tr class="group-summary-total">
+                                <td>Total</td>
+                                <td class="num"><b>${groupTotal.active}</b>/${groupTotal.total}</td>
+                                <td class="num">${fmtNum(groupTotal.hours)} h</td>
+                                <td class="num">${groupTotal.absences}</td>
+                                <td class="num">${groupTotal.incidents}</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
             </div>` : '';
 
         const rows = personnel.map((d) => {
@@ -171,7 +235,7 @@
                 <td><span class="tag ${d.turn === 'A' ? 'info' : d.turn === 'B' ? 'warn' : ''}">${h(preferred)}</span></td>
                 <td>${readOnly
                     ? (partner ? h(G.prettyName(partner.name)) : '<span class="field-hint">—</span>')
-                    : `<select class="select select-sm" data-pair-partner aria-label="Compañero de ${h(G.prettyName(d.name))}">${partnerOptions(d.id, d.partnerId)}</select>`}</td>
+                    : `<select class="select select-sm" data-pair-partner aria-label="Compañero de ${h(G.prettyName(d.name))}">${partnerOptions(d, d.partnerId)}</select>`}</td>
                 <td class="actions">${readOnly ? '' : `<button type="button" class="icon-btn" data-edit-driver="${h(d.id)}" title="Editar ficha">${icon('edit')}</button>`}</td>
             </tr>`;
         }).join('');
@@ -197,7 +261,7 @@
                 ${kpiCard('p-abs', 'calendar', String(absences.length), 'Ausencias', `${G.absenceTotal(stats.totals?.status)} días · ${stats.totals?.status?.VA || 0} VA · ${stats.totals?.status?.BA || 0} BA · ${stats.totals?.status?.AP || 0} AP · ${(stats.totals?.status?.PI || 0) + (stats.totals?.status?.PC || 0) + (stats.totals?.status?.PF || 0)} P · ${stats.totals?.status?.HS || 0} HS · ${stats.totals?.status?.HR || 0} R`)}
                 ${kpiCard('p-alerts', 'warning', String(stats.totals.high + stats.totals.medium), 'Incidencias', 'Descansos, coberturas o turnos', stats.totals.high ? 'bad' : '')}
             </div>
-            ${groupCounterHtml}
+            ${groupSummaryHtml}
             <section class="panel">
                 <div class="panel-head">
                     <div><h3>Personal</h3><p>${personnel.length} fichas · ${conductors.length} conductores · carga de ${G.monthLabel(S.month)}</p></div>
@@ -358,7 +422,7 @@
                 <div class="field"><label>Fecha de alta</label><input type="date" id="drv-since" value="${h(d.since || '')}"></div>
                 <div class="field"><label>Estado</label><label class="switch" style="height:34px"><input type="checkbox" id="drv-active" ${d.active ? 'checked' : ''}><i></i> Activo en el cuadrante</label></div>
                 <div class="field"><label>Turno</label><select id="drv-turn">${turnOptions(String(d.turn || ''))}</select></div>
-                <div class="field"><label>Compañero fijo</label><select id="drv-partner">${partnerOptions(d.id, d.partnerId)}</select></div>
+                <div class="field"><label>Compañero fijo</label><select id="drv-partner">${partnerOptions(d, d.partnerId)}</select></div>
                 <div class="field"><label>${singleGroup ? 'Grupo' : 'Grupo principal'}</label><select id="drv-primary-group">${G.groupOptions(d.primaryGroup)}</select>
                     <span class="field-hint">${singleGroup ? 'El grupo configurado en Ajustes.' : 'Solo este grupo se usa al autoasignar. Si tiene compañero fijo, el grupo se aplica a los dos.'}</span></div>
                 ${singleGroup ? '' : `<div class="field full auth-block">
@@ -639,7 +703,7 @@
         <div class="page-head">
             <div><h2>Flota</h2><p>Vehículos del servicio y su uso el ${h(G.prettyDate(date))}.</p></div>
             <div class="spacer"></div>
-            ${excelButtons('vehicles', 'vehículos', 'Excel vehículos')}
+            ${excelButtons('vehicles', 'vehículos')}
             <button type="button" class="btn" data-new-type>${icon('plus')} Añadir modelo</button>
             <button type="button" class="btn btn-primary" data-new-fleet>${icon('plus')} Añadir vehículo</button>
         </div>
@@ -1051,7 +1115,7 @@
         <div class="page-head">
             <div><h2>Catálogo de turnos</h2><p>Cada turno puede tener horario propio para laborable, sábado y domingo/festivo.</p></div>
             <div class="spacer"></div>
-            ${excelButtons('shifts', 'turnos', 'Excel turnos')}
+            ${excelButtons('shifts', 'turnos')}
             <button type="button" class="btn btn-primary" data-new-shift>${icon('plus')} Añadir turno</button>
         </div>
         <div class="kpi-row">
@@ -1064,7 +1128,7 @@
             <div class="panel-head">
                 <div><h3>Restricciones por línea</h3><p>Grupos configurables, combustibles permitidos o prohibidos y tamaños de bus admitidos</p></div>
                 <div class="panel-actions">
-                    ${excelButtons('lines', 'líneas', 'Excel líneas')}
+                    ${excelButtons('lines', 'líneas')}
                     ${G.canEdit === false ? '' : `<button type="button" class="btn btn-sm" data-new-line>${icon('plus')} Añadir línea</button>`}
                 </div>
             </div>

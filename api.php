@@ -540,6 +540,23 @@ try {
             if (!array_key_exists('fixedLine', $data)) {
                 $driver['fixedLine'] = (string)($existing['fixedLine'] ?? '');
             }
+            // Una pareja no puede mezclar dos grupos distintos. Se comprueba
+            // solo al elegir un compañero nuevo: si se cambia el grupo de una
+            // pareja ya formada, el compañero hereda el grupo al sincronizar.
+            $partnerChanged = $driver['partnerId'] !== (string)($existing['partnerId'] ?? '');
+            if ($driver['partnerId'] !== '' && $partnerChanged) {
+                $ownGroup = Store::normaliseGroup($driver['primaryGroup'] ?? '');
+                $partnerGroup = '';
+                foreach ($db['drivers'] as $candidate) {
+                    if ((string)($candidate['id'] ?? '') === $driver['partnerId']) {
+                        $partnerGroup = Store::normaliseGroup($candidate['primaryGroup'] ?? '');
+                        break;
+                    }
+                }
+                if ($ownGroup !== '' && $partnerGroup !== '' && $ownGroup !== $partnerGroup) {
+                    respond(['ok' => false, 'error' => 'Un conductor no puede ser pareja de otro de diferente grupo.'], 400);
+                }
+            }
             if ($idx !== null && $driver['id'] !== $original) {
                 // Renombrado: actualiza también las asignaciones.
                 foreach ($db['assignments'] as $month => $rows) {
@@ -596,6 +613,23 @@ try {
             }
             if (!$partnerExists) {
                 respond(['ok' => false, 'error' => 'El compañero indicado no es válido.'], 400);
+            }
+            // Una pareja no puede mezclar dos grupos distintos. Un conductor
+            // sin grupo sí puede emparejarse: hereda el del compañero.
+            if ($partnerId !== '') {
+                $driverGroup = '';
+                $partnerGroup = '';
+                foreach ($db['drivers'] as $candidate) {
+                    $candidateId = (string)($candidate['id'] ?? '');
+                    if ($candidateId === $driverId) {
+                        $driverGroup = Store::normaliseGroup($candidate['primaryGroup'] ?? '');
+                    } elseif ($candidateId === $partnerId) {
+                        $partnerGroup = Store::normaliseGroup($candidate['primaryGroup'] ?? '');
+                    }
+                }
+                if ($driverGroup !== '' && $partnerGroup !== '' && $driverGroup !== $partnerGroup) {
+                    respond(['ok' => false, 'error' => 'Un conductor no puede ser pareja de otro de diferente grupo.'], 400);
+                }
             }
             foreach ($db['drivers'] as &$driver) {
                 if ((string)($driver['id'] ?? '') === $driverId) {

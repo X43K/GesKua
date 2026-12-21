@@ -1170,6 +1170,18 @@ table.data tbody tr.group-row:hover td { background: #eef4f8; }
 .modal-foot .spacer { flex: 1; }
 .modal-foot .btn-danger { margin-right: auto; }
 
+.export-scope-options { display: flex; flex-direction: column; gap: 10px; }
+.export-scope-option {
+    display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px;
+    border: 1px solid var(--line); border-radius: 9px; cursor: pointer;
+    background: var(--surface);
+}
+.export-scope-option:has(input:checked) { border-color: #5eead4; background: #f0fdfa; }
+.export-scope-option input { margin-top: 2px; accent-color: #0f766e; }
+.export-scope-option span { display: flex; flex-direction: column; gap: 3px; }
+.export-scope-option b { font-size: 12.5px; font-weight: 650; }
+.export-scope-option small { font-size: 10.5px; line-height: 1.45; color: var(--muted); }
+
 .auth-note {
     display: flex;
     flex-direction: column;

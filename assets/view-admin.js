@@ -54,7 +54,12 @@
 
     function bindExcelButtons(view, kind) {
         $$('[data-export-excel]', view).forEach((btn) => {
-            btn.addEventListener('click', () => G.exportEntityExcel(btn.dataset.exportExcel || kind));
+            btn.addEventListener('click', async () => {
+                const exportKind = btn.dataset.exportExcel || kind;
+                const scope = await G.askExportScope(exportKind);
+                if (scope === null) return;
+                G.exportEntityExcel(exportKind, scope);
+            });
         });
         $$('[data-import-excel]', view).forEach((input) => {
             input.addEventListener('change', async (e) => {

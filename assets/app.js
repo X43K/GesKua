@@ -568,9 +568,57 @@
         return '"' + String(value).replace(/"/g, '""') + '"';
     };
 
-    function entityRows(kind) {
+    /* Ámbito de una descarga de maestros. Los registros archivados son los que
+       llevan 40 días fuera del Excel (deepInactive); se conservan en db.json
+       para consultar el histórico, pero estorban si se quiere reimportar el
+       archivo tal cual. Por eso la descarga permite excluirlos. */
+    const EXPORT_SCOPES = ['active', 'all'];
+
+    function askExportScope(kind) {
+        if (!['drivers', 'vehicles', 'shifts'].includes(kind)) return Promise.resolve('all');
+        const label = CSV_LABELS[kind] || 'maestros';
+        return new Promise((resolve) => {
+            let done = false;
+            const finish = (value) => { if (!done) { done = true; resolve(value); } };
+            const m = G.openModal({
+                title: 'Descargar maestros',
+                subtitle: `Elige qué registros de ${label} quieres incluir.`,
+                body: `<div class="export-scope-options">
+                    <label class="export-scope-option">
+                        <input type="radio" name="export-scope" value="active" checked>
+                        <span><b>Solo vigentes</b><small>Sin registros archivados (40 días fuera del Excel). Recomendado para volver a importar el archivo.</small></span>
+                    </label>
+                    <label class="export-scope-option">
+                        <input type="radio" name="export-scope" value="all">
+                        <span><b>Con registros archivados</b><small>Incluye también las fichas dadas de baja hace 40 días o más.</small></span>
+                    </label>
+                </div>`,
+                footer: `<span class="spacer"></span>
+                    <button type="button" class="btn" data-cancel>Cancelar</button>
+                    <button type="button" class="btn btn-primary" data-ok>Descargar</button>`,
+                onClose: () => finish(null),
+                onMount: (card, close) => {
+                    card.querySelector('[data-cancel]').addEventListener('click', () => { finish(null); close(); });
+                    card.querySelector('[data-ok]').addEventListener('click', () => {
+                        const picked = card.querySelector('input[name="export-scope"]:checked')?.value;
+                        finish(EXPORT_SCOPES.includes(picked) ? picked : 'active');
+                        close();
+                    });
+                },
+            });
+            if (m.card) {
+                const first = m.card.querySelector('input[name="export-scope"]:checked');
+                if (first) setTimeout(() => first.focus(), 40);
+            }
+        });
+    }
+    G.askExportScope = askExportScope;
+
+    function entityRows(kind, scope = 'all') {
+        const includeArchived = scope === 'all';
+        const list = (raw) => includeArchived ? [...(raw || [])] : (raw || []).filter((e) => !e.deepInactive);
         if (kind === 'drivers') {
-            return G.visibleDrivers().sort((a, b) => G.prettyName(a.name).localeCompare(G.prettyName(b.name), 'es')).map((d) => ({
+            return list(G.S.db.drivers).sort((a, b) => G.prettyName(a.name).localeCompare(G.prettyName(b.name), 'es')).map((d) => ({
                 id: d.id, name: d.name, firstName: d.firstName || '', lastName: d.lastName || '',
                 role: d.role || 'Conductor', active: d.active, phone: d.phone || '', license: d.license || '',
                 since: d.since || '', notes: d.notes || '', authorizedFuels: d.authorizedFuels || [],
@@ -580,7 +628,7 @@
             }));
         }
         if (kind === 'vehicles') {
-            return G.visibleVehicles().sort((a, b) => String(a.id).localeCompare(String(b.id), 'es', { numeric: true })).map((v) => ({
+            return list(G.S.db.vehicles).sort((a, b) => String(a.id).localeCompare(String(b.id), 'es', { numeric: true })).map((v) => ({
                 id: v.id, plate: v.plate || '', model: v.model || '', kind: v.kind || 'urbano',
                 typeId: v.typeId || '', status: v.status || 'disponible', km: v.km || 0,
                 since: v.since || '', notes: v.notes || '',
@@ -600,7 +648,7 @@
                 maxSize: Number(l.maxSize) || 0,
             }));
         }
-        return G.visibleShifts().sort((a, b) => String(a.line).localeCompare(String(b.line), 'es', { numeric: true }) || a.code - b.code).map((s) => {
+        return list(G.S.db.shifts).sort((a, b) => String(a.line).localeCompare(String(b.line), 'es', { numeric: true }) || a.code - b.code).map((s) => {
             const out = { code: s.code, label: s.label || '', line: s.line || '', lineLabel: s.lineLabel || '', vehicle: s.vehicle || '' };
             for (const k of ['lv', 'sab', 'dom']) {
                 const v = s.variants?.[k] || {};
@@ -633,7 +681,7 @@
     const excelValue = (v) => Array.isArray(v) ? v.join('|')
         : (typeof v === 'boolean' ? (v ? '1' : '0') : String(v ?? ''));
 
-    function exportEntityExcel(kind) {
+    function exportEntityExcel(kind, scope = 'all') {
         const schema = CSV_SCHEMAS[kind];
         if (!schema) return;
         if (typeof XLSX === 'undefined') {
@@ -641,7 +689,7 @@
             return;
         }
         const aoa = [schema.map(([, header]) => header)];
-        for (const row of entityRows(kind)) aoa.push(schema.map(([key]) => excelValue(row[key])));
+        for (const row of entityRows(kind, scope)) aoa.push(schema.map(([key]) => excelValue(row[key])));
         const ws = XLSX.utils.aoa_to_sheet(aoa);
         Object.keys(ws).forEach((addr) => {
             if (addr.startsWith('!')) return;
@@ -655,11 +703,11 @@
         G.toast(`Excel de ${CSV_LABELS[kind]} descargado`);
     }
 
-    function exportEntityCsv(kind) {
+    function exportEntityCsv(kind, scope = 'all') {
         const schema = CSV_SCHEMAS[kind];
         if (!schema) return;
         const lines = [schema.map(([, header]) => csvValue(header)).join(';')];
-        for (const row of entityRows(kind)) {
+        for (const row of entityRows(kind, scope)) {
             lines.push(schema.map(([key]) => csvValue(row[key])).join(';'));
         }
         downloadBlob(new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }), `${CSV_FILES[kind]}-${G.todayISO()}.csv`);

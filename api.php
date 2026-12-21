@@ -356,7 +356,17 @@ try {
 
         case 'checkUpdate': {
             $local = Version::load(__DIR__ . '/version.xk');
-            respond(Update::check((string)($local['version'] ?? ''), $_SESSION));
+            $cache = Update::cached($_SESSION);
+            // Consultar GitHub con la sesión abierta bloquea todas las demás
+            // peticiones del mismo usuario (y de otras pestañas) hasta que
+            // termine. Se libera antes de salir a la red y se vuelve a abrir
+            // solo para guardar el resultado cacheado.
+            session_write_close();
+            $result = Update::check((string)($local['version'] ?? ''), $cache);
+            if (@session_start() && session_status() === PHP_SESSION_ACTIVE) {
+                $_SESSION[Update::CACHE_KEY] = $cache;
+            }
+            respond($result);
         }
 
         case 'getArchivedMonth': {

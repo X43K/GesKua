@@ -1091,6 +1091,7 @@
     }
 
     let checkingUpdate = false;
+    let lastCheckAt = 0;
     let updateTimer = null;
 
     async function checkUpdates() {
@@ -1098,9 +1099,18 @@
         if (!panel || checkingUpdate) return;
         // Si el aviso ya está visible no hace falta volver a preguntar.
         if (!panel.hidden) return;
+        // Los eventos de foco/visibilidad pueden dispararse en ráfaga; el
+        // servidor cachea 60 s, así que 25 s aquí no retrasa el aviso.
+        const now = Date.now();
+        if (now - lastCheckAt < 25000) return;
         checkingUpdate = true;
+        lastCheckAt = now;
+        // Sin límite, una petición colgada dejaría checkingUpdate a true para
+        // siempre y no se volvería a comprobar durante toda la sesión.
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
         try {
-            const res = await G.api('checkUpdate');
+            const res = await G.api('checkUpdate', {}, controller ? { signal: controller.signal } : {});
             if (!res.available) return;
             const label = res.label || (res.version ? `GesKua v.${res.version}` : 'Nueva versión disponible');
             const version = $('#update-version');
@@ -1109,8 +1119,10 @@
             if (link && res.url) link.href = res.url;
             panel.hidden = false;
         } catch {
-            // Una comprobación fallida nunca debe impedir el uso de la aplicación.
+            // Una comprobación fallida (o cortada por timeout) nunca debe
+            // impedir el uso de la aplicación ni bloquear la siguiente.
         } finally {
+            if (timer) clearTimeout(timer);
             checkingUpdate = false;
         }
     }

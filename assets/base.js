@@ -1074,7 +1074,7 @@
 
     /* ---------- API -------------------------------------------------------- */
 
-    async function api(action, payload = {}) {
+    async function api(action, payload = {}, opts = {}) {
         // El colaborador viaja con el mes que está consultando: así el servidor
         // bloquea ese mes aunque la preferencia guardada todavía no se haya
         // actualizado tras cambiar de mes.
@@ -1086,6 +1086,7 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
             body: JSON.stringify({ action, ...body }),
+            ...(opts.signal ? { signal: opts.signal } : {}),
         });
         let data;
         try { data = await res.json(); } catch { throw new Error('respuesta no válida del servidor'); }

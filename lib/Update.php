@@ -15,7 +15,14 @@ final class Update
     private const REPO = 'https://github.com/X43K/GesKua';
     private const VERSION_URL = 'https://raw.githubusercontent.com/X43K/GesKua/main/version.xk';
     private const TREE_URL = 'https://api.github.com/repos/X43K/GesKua/git/trees/main?recursive=1';
-    private const CACHE_KEY = 'geskua_update';
+    public const CACHE_KEY = 'geskua_update';
+
+    /** Estado cacheado de la comprobación, sin modificar la sesión. */
+    public static function cached(array $session): array
+    {
+        $cached = $session[self::CACHE_KEY] ?? null;
+        return is_array($cached) ? $cached : [];
+    }
     /** Una versión recién publicada debe aparecer en menos de un minuto. */
     private const CACHE_TTL = 60;
     /** Los estados de progreso se descartan solos pasados 10 minutos. */
@@ -28,20 +35,26 @@ final class Update
         'png', 'webp', 'jpg', 'jpeg', 'svg', 'ico',
     ];
 
-    /** Descarga un recurso HTTPS. Devuelve null si falla o no responde 2xx. */
-    private static function fetch(string $url): ?string
+    /**
+     * Descarga un recurso HTTPS. Devuelve null si falla o no responde 2xx.
+     * $timeout limita el tiempo total: la comprobación de versión usa un plazo
+     * corto para no dejar esperando a quien solo quiere mirar si hay novedades.
+     * Con cURL disponible no se reintenta con streams: duplicaba el peor caso.
+     */
+    private static function fetch(string $url, int $timeout = 10): ?string
     {
         if (!preg_match('#^https://(raw\.githubusercontent\.com|api\.github\.com)/#', $url)) {
             return null;
         }
+        $timeout = max(2, min(20, $timeout));
 
         if (function_exists('curl_init')) {
             $ch = curl_init($url);
             curl_setopt_array($ch, [
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_FOLLOWLOCATION => true,
-                CURLOPT_CONNECTTIMEOUT => 4,
-                CURLOPT_TIMEOUT => 10,
+                CURLOPT_CONNECTTIMEOUT => min(3, $timeout),
+                CURLOPT_TIMEOUT => $timeout,
                 CURLOPT_SSL_VERIFYPEER => true,
                 CURLOPT_USERAGENT => 'GesKua-Updater',
                 CURLOPT_HTTPHEADER => ['Accept: application/vnd.github+json'],
@@ -50,15 +63,15 @@ final class Update
             $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
             $error = curl_errno($ch);
             curl_close($ch);
-            if ($error === 0 && $status >= 200 && $status < 300 && is_string($body)) {
-                return $body;
-            }
+            return ($error === 0 && $status >= 200 && $status < 300 && is_string($body) && $body !== '')
+                ? $body
+                : null;
         }
 
         $context = stream_context_create([
             'http' => [
                 'header' => "User-Agent: GesKua-Updater\r\n",
-                'timeout' => 10,
+                'timeout' => $timeout,
                 'ignore_errors' => true,
             ],
         ]);
@@ -72,7 +85,7 @@ final class Update
         return $url . (str_contains($url, '?') ? '&' : '?') . 't=' . time();
     }
 
-    /** Extrae «2.261209.3-b27» de la primera línea de version.xk. */
+    /** Extrae «2.261209.3-b28» de la primera línea de version.xk. */
     private static function parseVersionLine(string $raw): string
     {
         foreach (preg_split('/\R/', $raw) ?: [] as $line) {
@@ -89,15 +102,23 @@ final class Update
         return '';
     }
 
-    /** Partes numéricas de la versión, ignorando sufijos como -b26 o beta. */
+    /**
+     * Partes numéricas de la versión. El sufijo de build (-b28) cuenta como
+     * cuarta parte: sin él, dos builds de la misma base parecían iguales y el
+     * aviso de actualización nunca aparecía. La palabra «beta» se ignora.
+     */
     private static function versionParts(string $version): array
     {
         $v = trim($version);
         $v = preg_replace('/\s+beta\s*$/i', '', $v) ?? $v;
+        $build = 0;
+        if (preg_match('/[-+]b(\d+)/i', $v, $m) === 1) {
+            $build = (int)$m[1];
+        }
         $v = preg_replace('/[+-][0-9A-Za-z.\-]*$/', '', $v) ?? $v;
         $v = preg_replace('/[^0-9.].*$/', '', $v) ?? $v;
         $parts = explode('.', trim($v, '.'));
-        $out = [0, 0, 0];
+        $out = [0, 0, 0, $build];
         for ($i = 0; $i < 3 && $i < count($parts); $i++) {
             $out[$i] = (int)$parts[$i];
         }
@@ -108,7 +129,7 @@ final class Update
     {
         $a = self::versionParts($remote);
         $b = self::versionParts($local);
-        for ($i = 0; $i < 3; $i++) {
+        for ($i = 0; $i < 4; $i++) {
             if ($a[$i] !== $b[$i]) {
                 return $a[$i] > $b[$i];
             }
@@ -118,7 +139,7 @@ final class Update
 
     private static function label(string $version): string
     {
-        $raw = (string)file_get_contents(__DIR__ . '/version.xk');
+        $raw = (string)@file_get_contents(dirname(__DIR__) . '/version.xk');
         $first = trim((string)(preg_split('/\R/', $raw) ?: [''])[0]);
         $name = preg_match('/^(.*?)\s+v?\.?\s*[0-9]/i', $first, $m) ? trim((string)$m[1]) : 'GesKua';
         return ($name !== '' ? $name : 'GesKua') . ' v.' . $version;
@@ -192,24 +213,27 @@ final class Update
         ];
     }
 
-    /** Comprueba si GitHub publica una versión posterior a la instalada. */
-    public static function check(string $localVersion, array &$session): array
+    /**
+     * Comprueba si GitHub publica una versión posterior a la instalada.
+     * $cache es solo la entrada de caché (no la sesión), para que api.php pueda
+     * soltar el cerrojo de sesión mientras se consulta la red.
+     */
+    public static function check(string $localVersion, array &$cache): array
     {
-        $cached = $session[self::CACHE_KEY] ?? null;
-        if (is_array($cached)
-            && ($cached['local'] ?? '') === $localVersion
-            && (int)($cached['checked'] ?? 0) > time() - self::CACHE_TTL
+        if (($cache['local'] ?? '') === $localVersion
+            && (int)($cache['checked'] ?? 0) > time() - self::CACHE_TTL
         ) {
             return [
                 'ok' => true,
-                'available' => (bool)($cached['available'] ?? false),
-                'version' => (string)($cached['version'] ?? ''),
-                'label' => (string)($cached['label'] ?? ''),
+                'available' => (bool)($cache['available'] ?? false),
+                'version' => (string)($cache['version'] ?? ''),
+                'label' => (string)($cache['label'] ?? ''),
                 'url' => self::REPO,
+                'cached' => true,
             ];
         }
 
-        $raw = self::fetch(self::freshUrl(self::VERSION_URL));
+        $raw = self::fetch(self::freshUrl(self::VERSION_URL), 4);
         if ($raw === null) {
             $result = [
                 'ok' => true, 'available' => false, 'version' => '', 'label' => '',
@@ -233,7 +257,7 @@ final class Update
             }
         }
 
-        $session[self::CACHE_KEY] = [
+        $cache = [
             'local' => $localVersion,
             'checked' => time(),
             'available' => $result['available'],

@@ -1092,6 +1092,7 @@
             const lvDays = G.lvDaysFor(s);
             const lvRestricted = lvDays.length < 5;
             const domDays = G.domDaysFor(s);
+            const domVariant = s.variants?.dom || s.variants?.fest || null;
             const domTag = domDays.length === 1
                 ? `<span class="dom-days-tag" title="El bloque de domingos solo se aplica a ${domDays[0] === 'dom' ? 'domingos' : 'festivos'}">Solo ${domDays[0] === 'dom' ? 'domingos' : 'festivos'}</span>`
                 : '';
@@ -1101,7 +1102,7 @@
                 <td><span class="tag line"><i class="swatch" style="background:${G.lineColor(s.line)}"></i>${h(s.line)}</span><div class="person-meta" style="max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${h(s.lineLabel || '')}">${h(s.lineLabel || '')}</div></td>
                 <td><div class="variant-row">${variantPill('lv', s.variants?.lv)}${lvRestricted ? `<span class="tag info lv-days-tag" title="Laborables: ${h(lvDaysTitle(s))}">${h(lvDaysLabel(s))}</span>` : ''}</div></td>
                 <td><div class="variant-row">${variantPill('sab', s.variants?.sab)}</div></td>
-                <td><div class="variant-row">${variantPill('dom', s.variants?.dom)}${domTag}</div></td>
+                <td><div class="variant-row">${variantPill('dom', domVariant)}${domTag}</div></td>
                 <td class="num">${s.vehicle ? h(s.vehicle) : '—'}</td>
                 <td class="actions">
                     <button type="button" class="icon-btn" data-edit-shift="${s.code}" title="Editar">${icon('edit')}</button>
@@ -1363,11 +1364,15 @@
         const s = shift || { code, label: `T${pad2(code)}`, line: 'L1', variants: {} };
         const lvDays = G.lvDaysFor(s);
         const domDays = G.domDaysFor(s);
+        // El bloque comparte un único horario: en «solo festivos» la variante
+        // guardada es fest, no dom, así que se toma cualquiera de las dos.
+        const domVariant = s.variants?.dom || s.variants?.fest || null;
+        const domBlockOn = !!domVariant && domDays.length > 0;
         const domCheckboxes = `<div class="dom-days-row">
                 <b>Se aplica en</b>
                 <div class="lv-days">
-                    <label class="lv-day dom-day" title="Solo domingos"><input type="checkbox" data-domday="dom" ${domDays.includes('dom') ? 'checked' : ''} ${s.variants?.dom ? '' : 'disabled'}><span>Domingo</span></label>
-                    <label class="lv-day dom-day" title="Solo festivos"><input type="checkbox" data-domday="fest" ${domDays.includes('fest') ? 'checked' : ''} ${s.variants?.dom ? '' : 'disabled'}><span>Festivo</span></label>
+                    <label class="lv-day dom-day" title="Solo domingos"><input type="checkbox" data-domday="dom" ${domDays.includes('dom') ? 'checked' : ''} ${domBlockOn ? '' : 'disabled'}><span>Domingo</span></label>
+                    <label class="lv-day dom-day" title="Solo festivos"><input type="checkbox" data-domday="fest" ${domDays.includes('fest') ? 'checked' : ''} ${domBlockOn ? '' : 'disabled'}><span>Festivo</span></label>
                 </div>
                 <span class="field-hint">Domingos, festivos o ambos</span>
             </div>
@@ -1390,7 +1395,7 @@
                     <p class="field-hint">Desmarca los días en que el turno no se presta. Si desmarcas todos, se mantienen los días actuales.</p>
                 </div>
                 ${variantBlock('sab', 'Sábados', s.variants?.sab)}
-                ${variantBlock('dom', 'Domingos y festivos', s.variants?.dom, domCheckboxes)}
+                ${variantBlock('dom', 'Domingos y festivos', domVariant, domCheckboxes)}
             </div>
             <datalist id="veh-options">${S.db.vehicles.map((v) => `<option value="${h(v.id)}">${h(v.model || '')}</option>`).join('')}</datalist>`,
             footer: `${isNew ? '' : `<button type="button" class="btn btn-danger btn-sm" data-delete>${icon('trash')} Eliminar</button>`}
@@ -1404,6 +1409,14 @@
                         $$('input, select', fieldset).forEach((input) => {
                             if (input !== en) input.disabled = !en.checked;
                         });
+                        // Al encender el bloque sin ninguna casilla marcada,
+                        // activa domingo y festivo para evitar un estado vacío.
+                        if (en.checked && kind === 'dom') {
+                            const domChecks = $$('[data-domday]', fieldset);
+                            if (domChecks.length && !domChecks.some((c) => c.checked)) {
+                                domChecks.forEach((c) => { c.checked = true; });
+                            }
+                        }
                     });
                 });
                 card.querySelector('[data-save]').addEventListener('click', async () => {

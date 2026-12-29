@@ -85,7 +85,7 @@ final class Update
         return $url . (str_contains($url, '?') ? '&' : '?') . 't=' . time();
     }
 
-    /** Extrae «2.261209.3-b28» de la primera línea de version.xk. */
+    /** Extrae «2.261209.3-b29» de la primera línea de version.xk. */
     private static function parseVersionLine(string $raw): string
     {
         foreach (preg_split('/\R/', $raw) ?: [] as $line) {
@@ -103,7 +103,7 @@ final class Update
     }
 
     /**
-     * Partes numéricas de la versión. El sufijo de build (-b28) cuenta como
+     * Partes numéricas de la versión. El sufijo de build (-b29) cuenta como
      * cuarta parte: sin él, dos builds de la misma base parecían iguales y el
      * aviso de actualización nunca aparecía. La palabra «beta» se ignora.
      */

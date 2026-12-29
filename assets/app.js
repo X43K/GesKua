@@ -489,6 +489,7 @@
             ]),
             ['lv_lun', 'LV_LUN'], ['lv_mar', 'LV_MAR'], ['lv_mie', 'LV_MIE'],
             ['lv_jue', 'LV_JUE'], ['lv_vie', 'LV_VIE'],
+            ['dom_dom', 'DOM_DOM'], ['dom_fest', 'DOM_FEST'],
         ],
         lines: [
             ['code', 'Codigo'], ['name', 'Nombre'], ['color', 'Color'],
@@ -664,6 +665,9 @@
             out.lv_mie = lvDays.includes(3) ? 1 : 0;
             out.lv_jue = lvDays.includes(4) ? 1 : 0;
             out.lv_vie = lvDays.includes(5) ? 1 : 0;
+            const domDays = G.domDaysFor(s);
+            out.dom_dom = domDays.includes('dom') ? 1 : 0;
+            out.dom_fest = domDays.includes('fest') ? 1 : 0;
             return out;
         });
     }
@@ -733,7 +737,7 @@
         }
         const label = CSV_LABELS[kind];
         const lvNote = kind === 'shifts'
-            ? ' Las columnas <b>LV_LUN…LV_VIE</b> marcan los días laborables en que se presta cada turno (<b>1</b> sí, <b>0</b> no); una celda vacía conserva el valor actual.'
+            ? ' Las columnas <b>LV_LUN…LV_VIE</b> marcan los días laborables en que se presta cada turno y <b>DOM_DOM</b> / <b>DOM_FEST</b> indican si el horario del bloque de domingos se aplica en domingos y/o festivos (<b>1</b> sí, <b>0</b> no); una celda vacía conserva el valor actual.'
             : '';
         const intro = kind === 'lines'
             ? `Se revisarán <b>${rows.length}</b> líneas. Se identifican por la columna <b>Codigo</b>: las que ya existen se actualizan y las nuevas se crean. Las líneas que no aparezcan en el archivo se mantienen. Los códigos deben empezar por letra (L, C o P) y solo usar letras y números.`

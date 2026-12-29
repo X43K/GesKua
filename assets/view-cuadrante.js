@@ -88,8 +88,9 @@
         const kind = G.dayKind(date);
         const holiday = G.holidayFor(date);
         const today = date === G.todayISO();
-        /* Los festivos usan el horario de domingo (kind=dom), pero el color
-           debe seguir el día real: domingo rojo, sábado amarillo, festivo verde. */
+        /* Los festivos comparten el bloque de domingos si el turno tiene
+           activada la casilla «Festivo»; el color sigue el día real:
+           domingo rojo, sábado amarillo, festivo verde. */
         const realKind = ['dom', 'lv', 'ma', 'mi', 'ju', 'vi', 'sab'][G.weekdayIndex(date)] || 'lv';
         const cls = ['day-head', `kind-${kind}`, `real-${realKind}`, holiday ? 'is-holiday' : '', today ? 'today' : ''].join(' ');
         return `<th class="${cls}" data-day="${date}" title="${h(`${G.prettyDate(date)}${holiday ? ' · ' + (holiday.name || 'Festivo') : ''} · ${cov.assigned}/${cov.need} turnos`)}">
@@ -258,7 +259,8 @@
                     <select class="select" id="palette-kind" title="Tipo de día">
                         <option value="lv" ${S.paletteKind === 'lv' ? 'selected' : ''}>Laborables</option>
                         <option value="sab" ${S.paletteKind === 'sab' ? 'selected' : ''}>Sábados</option>
-                        <option value="dom" ${S.paletteKind === 'dom' ? 'selected' : ''}>Domingos / festivos</option>
+                        <option value="dom" ${S.paletteKind === 'dom' ? 'selected' : ''}>Domingos</option>
+                        <option value="fest" ${S.paletteKind === 'fest' ? 'selected' : ''}>Festivos</option>
                     </select>
                     <select class="select" id="palette-line" title="Filtrar por línea">${lineOptions}</select>
                 </div>

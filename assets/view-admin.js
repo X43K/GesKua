@@ -1091,13 +1091,17 @@
             lastGroup = group;
             const lvDays = G.lvDaysFor(s);
             const lvRestricted = lvDays.length < 5;
+            const domDays = G.domDaysFor(s);
+            const domTag = domDays.length === 1
+                ? `<span class="dom-days-tag" title="El bloque de domingos solo se aplica a ${domDays[0] === 'dom' ? 'domingos' : 'festivos'}">Solo ${domDays[0] === 'dom' ? 'domingos' : 'festivos'}</span>`
+                : '';
             const search = norm(`${s.code} ${s.label} ${s.line} ${s.lineLabel} ${s.vehicle || ''} ${s.variants?.lv?.lineLabel || ''} ${lvDays.map((day) => LV_LONG[day - 1]).join(' ')}`);
             return heading + `<tr class="row-click" data-shift="${s.code}" data-group="${group}" data-search="${h(search)}" data-line="${h(s.line)}">
                 <td><span class="bus-number" style="min-width:44px;height:28px;font-size:11px">T${pad2(s.code)}</span></td>
                 <td><span class="tag line"><i class="swatch" style="background:${G.lineColor(s.line)}"></i>${h(s.line)}</span><div class="person-meta" style="max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${h(s.lineLabel || '')}">${h(s.lineLabel || '')}</div></td>
                 <td><div class="variant-row">${variantPill('lv', s.variants?.lv)}${lvRestricted ? `<span class="tag info lv-days-tag" title="Laborables: ${h(lvDaysTitle(s))}">${h(lvDaysLabel(s))}</span>` : ''}</div></td>
                 <td><div class="variant-row">${variantPill('sab', s.variants?.sab)}</div></td>
-                <td><div class="variant-row">${variantPill('dom', s.variants?.dom)}</div></td>
+                <td><div class="variant-row">${variantPill('dom', s.variants?.dom)}${domTag}</div></td>
                 <td class="num">${s.vehicle ? h(s.vehicle) : '—'}</td>
                 <td class="actions">
                     <button type="button" class="icon-btn" data-edit-shift="${s.code}" title="Editar">${icon('edit')}</button>
@@ -1118,7 +1122,7 @@
 
         return `
         <div class="page-head">
-            <div><h2>Catálogo de turnos</h2><p>Cada turno puede tener horario propio para laborable, sábado y domingo/festivo.</p></div>
+            <div><h2>Catálogo de turnos</h2><p>Cada turno puede tener horario propio para laborable, sábado y domingos, con casillas independientes para domingo y festivo.</p></div>
             <div class="spacer"></div>
             ${excelButtons('shifts', 'turnos')}
             <button type="button" class="btn btn-primary" data-new-shift>${icon('plus')} Añadir turno</button>
@@ -1336,7 +1340,7 @@
         } catch (err) { G.toast('No se pudo eliminar: ' + err.message, 'bad'); }
     }
 
-    function variantBlock(kind, label, v) {
+    function variantBlock(kind, label, v, extra = '') {
         const on = !!v;
         return `<fieldset class="variant-edit" data-kind="${kind}">
             <div class="variant-edit-head">
@@ -1349,6 +1353,7 @@
                 <div class="field"><label>Línea</label><select data-line="${kind}" ${on ? '' : 'disabled'}>${lineOptions(v?.line || 'REF')}</select></div>
                 <div class="field"><label>Bus</label><input data-vehicle="${kind}" list="veh-options" value="${on ? h(v.vehicle || '') : ''}" placeholder="Opcional" ${on ? '' : 'disabled'}></div>
             </div>
+            ${extra}
         </fieldset>`;
     }
 
@@ -1357,6 +1362,16 @@
         const code = shift?.code || (Math.max(0, ...G.visibleShifts().map((s) => Number(s.code))) + 1);
         const s = shift || { code, label: `T${pad2(code)}`, line: 'L1', variants: {} };
         const lvDays = G.lvDaysFor(s);
+        const domDays = G.domDaysFor(s);
+        const domCheckboxes = `<div class="dom-days-row">
+                <b>Se aplica en</b>
+                <div class="lv-days">
+                    <label class="lv-day dom-day" title="Solo domingos"><input type="checkbox" data-domday="dom" ${domDays.includes('dom') ? 'checked' : ''} ${s.variants?.dom ? '' : 'disabled'}><span>Domingo</span></label>
+                    <label class="lv-day dom-day" title="Solo festivos"><input type="checkbox" data-domday="fest" ${domDays.includes('fest') ? 'checked' : ''} ${s.variants?.dom ? '' : 'disabled'}><span>Festivo</span></label>
+                </div>
+                <span class="field-hint">Domingos, festivos o ambos</span>
+            </div>
+            <p class="field-hint">Si desmarcas las dos casillas, se mantienen los días actuales.</p>`;
         const modal = G.openModal({
             title: isNew ? `Nuevo turno T${pad2(code)}` : `Turno T${pad2(s.code)}`,
             subtitle: 'Define las variantes horarias que se usarán en el cuadrante',
@@ -1375,7 +1390,7 @@
                     <p class="field-hint">Desmarca los días en que el turno no se presta. Si desmarcas todos, se mantienen los días actuales.</p>
                 </div>
                 ${variantBlock('sab', 'Sábados', s.variants?.sab)}
-                ${variantBlock('dom', 'Domingos y festivos', s.variants?.dom)}
+                ${variantBlock('dom', 'Domingos y festivos', s.variants?.dom, domCheckboxes)}
             </div>
             <datalist id="veh-options">${S.db.vehicles.map((v) => `<option value="${h(v.id)}">${h(v.model || '')}</option>`).join('')}</datalist>`,
             footer: `${isNew ? '' : `<button type="button" class="btn btn-danger btn-sm" data-delete>${icon('trash')} Eliminar</button>`}
@@ -1410,8 +1425,9 @@
                     }
                     try {
                         const selectedLvDays = $$('[data-lvday]:checked', card).map((el) => Number(el.dataset.lvday));
+                        const selectedDomDays = $$('[data-domday]:checked', card).map((el) => el.dataset.domday);
                         const res = await G.api('saveShift', {
-                            shift: { code: newCode, label: card.querySelector('#shift-label').value.trim() || `T${pad2(newCode)}`, variants, lvDays: selectedLvDays },
+                            shift: { code: newCode, label: card.querySelector('#shift-label').value.trim() || `T${pad2(newCode)}`, variants, lvDays: selectedLvDays, domDays: selectedDomDays },
                             originalCode: isNew ? 0 : s.code,
                         });
                         S.db = res.db;

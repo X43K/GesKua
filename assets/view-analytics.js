@@ -357,14 +357,14 @@
         // En laborables un turno puede prestarse solo algunos días, así que se
         // suma la necesidad real de cada fecha y no días × necesidad global.
         const monthDates = G.monthDays(S.month);
-        const dayCounts = { lv: 0, sab: 0, dom: 0 };
+        const dayCounts = { lv: 0, sab: 0, dom: 0, fest: 0 };
         const dailyNeeds = monthDates.map((date) => {
             const kind = G.dayKind(date);
             dayCounts[kind]++;
             return { date, kind, need: G.needFor(kind, date) };
         });
-        const needSums = { lv: 0, sab: 0, dom: 0 };
-        const needMax = { lv: 0, sab: 0, dom: 0 };
+        const needSums = { lv: 0, sab: 0, dom: 0, fest: 0 };
+        const needMax = { lv: 0, sab: 0, dom: 0, fest: 0 };
         dailyNeeds.forEach((d) => {
             needSums[d.kind] += d.need;
             needMax[d.kind] = Math.max(needMax[d.kind], d.need);
@@ -372,7 +372,8 @@
         const needTypes = [
             ['lv', 'Laborables'],
             ['sab', 'Sábados'],
-            ['dom', 'Domingos y festivos'],
+            ['dom', 'Domingos'],
+            ['fest', 'Festivos'],
         ];
         const needRows = needTypes.map(([k, label]) => {
             const count = dayCounts[k] || 0;
@@ -390,11 +391,11 @@
         // presta ese tipo de día. Se usa la misma fórmula que el plan general.
         const groupNeedBlock = (() => {
             const multi = groups.mode === 'multi';
-            const counts = new Map(groups.codes.map((code) => [code, { lv: 0, sab: 0, dom: 0 }]));
-            const ungrouped = { lv: 0, sab: 0, dom: 0 };
+            const counts = new Map(groups.codes.map((code) => [code, { lv: 0, sab: 0, dom: 0, fest: 0 }]));
+            const ungrouped = { lv: 0, sab: 0, dom: 0, fest: 0 };
             for (const shift of S.db.shifts || []) {
                 if (!shift || shift.deepInactive) continue;
-                for (const kind of ['lv', 'sab', 'dom']) {
+                for (const kind of G.DAY_KINDS) {
                     if (!shift.variants || !shift.variants[kind]) continue;
                     const line = G.lineFor(G.shiftLineFor(shift, kind)) || G.lineFor(shift.line);
                     const code = G.normaliseGroup(line?.primaryGroup)
@@ -407,7 +408,8 @@
             }
             const monthServices = (values) => dayCounts.lv * values.lv
                 + dayCounts.sab * values.sab
-                + dayCounts.dom * values.dom;
+                + dayCounts.dom * values.dom
+                + dayCounts.fest * values.fest;
             const stats = groupAssignStats(groups);
             const row = (name, color, values, code, index) => {
                 const groupPlan = G.turnPlan(S.month, monthServices(values));
@@ -424,7 +426,7 @@
             const rows = groups.names.map((name, index) => row(
                 name,
                 groups.colors[index] || '',
-                counts.get(groups.codes[index]) || { lv: 0, sab: 0, dom: 0 },
+                counts.get(groups.codes[index]) || { lv: 0, sab: 0, dom: 0, fest: 0 },
                 groups.codes[index],
                 index
             ));
@@ -461,10 +463,11 @@
                     <div class="form-grid">
                         <div class="field"><label>Laborables</label><input type="number" id="need-lv" value="${needMax.lv}" readonly></div>
                         <div class="field"><label>Sábados</label><input type="number" id="need-sab" value="${needMax.sab}" readonly></div>
-                        <div class="field"><label>Domingos y festivos</label><input type="number" id="need-dom" value="${needMax.dom}" readonly></div>
+                        <div class="field"><label>Domingos</label><input type="number" id="need-dom" value="${needMax.dom}" readonly></div>
+                        <div class="field"><label>Festivos</label><input type="number" id="need-fest" value="${needMax.fest}" readonly></div>
                         <div class="field"><label>Días libres en ${G.monthLabel(S.month)}</label><input type="number" id="set-free-days" min="0" max="${plan.days}" value="${freeDays}" ${G.canEdit === false ? 'readonly' : ''}></div>
                     </div>
-                    <p class="field-hint" style="margin-top:8px">Se actualizan solas al crear, editar o eliminar turnos. Un turno cuenta para un tipo de día si tiene horario de ese tipo. En laborables solo cuentan los días marcados en cada turno. Los días libres se fijan por mes: por defecto ${G.defaultFreeDays(S.month)} en ${G.monthLabel(S.month)} <code>(( ${plan.days} × 8 h ) − 166 h) / 8 h</code>, redondeado al más cercano.</p>
+                    <p class="field-hint" style="margin-top:8px">Se actualizan solas al crear, editar o eliminar turnos. Un turno cuenta para un tipo de día si tiene horario de ese tipo. En laborables solo cuentan los días marcados en cada turno; en el bloque de domingos se elige de forma independiente si se presta en domingos, festivos o ambos. Los días libres se fijan por mes: por defecto ${G.defaultFreeDays(S.month)} en ${G.monthLabel(S.month)} <code>(( ${plan.days} × 8 h ) − 166 h) / 8 h</code>, redondeado al más cercano.</p>
                     ${G.isColaborador && G.canEdit !== false ? '<div style="margin-top:10px"><button type="button" class="btn btn-sm" data-save-free-days>Guardar días libres</button></div>' : ''}
                     <div class="rule-note" style="margin-top:10px">
                         <b>Plan de ${G.monthLabel(S.month)}</b>
@@ -537,7 +540,7 @@
             </div>
         </section>
         <section class="panel" style="margin-top:12px">
-            <div class="panel-head"><div><h3>Festivos de ${G.monthLabel(S.month)}</h3><p>Los festivos se tratan como domingo en el cuadrante.</p></div>
+            <div class="panel-head"><div><h3>Festivos de ${G.monthLabel(S.month)}</h3><p>Usan el horario del bloque de domingos solo en los turnos con la casilla «Festivo» activada.</p></div>
                 <div class="panel-actions"><span class="tag info">${holidaysMonth.length} este mes</span></div></div>
             <div class="modal-body">
                 <div class="toolbar" style="margin-bottom:10px">

@@ -15,6 +15,8 @@ final class Store
     private const LEGACY_STATUS = ['V' => 'VA', 'B' => 'BA', 'A' => 'AP', 'P' => 'PI', 'R' => 'HR'];
     /** Días que un elemento puede permanecer inactivo antes de archivarse. */
     public const INACTIVE_DAYS = 40;
+    /** Tipos de día: los festivos pueden activarse por separado de los domingos. */
+    public const DAY_KINDS = ['lv', 'sab', 'dom', 'fest'];
     private const CSV_KEYS = ['drivers' => 'id', 'vehicles' => 'id', 'shifts' => 'code'];
     /** Configuración de grupos: un único grupo o varios con nombre propio. */
     private const MAX_GROUPS = 12;
@@ -1016,7 +1018,8 @@ final class Store
         $vehicle = $has('vehicle') ? self::csvText($row['vehicle'], 20) : (string)($existing['vehicle'] ?? '');
         $variants = [];
         foreach (['lv', 'sab', 'dom'] as $kind) {
-            $start = $has($kind . '_start') ? self::csvText($row[$kind . '_start'], 5) : '';
+            $hasStart = $has($kind . '_start');
+            $start = $hasStart ? self::csvText($row[$kind . '_start'], 5) : '';
             $end = $has($kind . '_end') ? self::csvText($row[$kind . '_end'], 5) : '';
             if ($start !== '' || $end !== '') {
                 if (!preg_match('/^\d{2}:\d{2}$/', $start) || !preg_match('/^\d{2}:\d{2}$/', $end)) {
@@ -1070,7 +1073,7 @@ final class Store
             $lvDays = $existingLvDays;
         }
         $first = $variants['lv'] ?? reset($variants);
-        return [
+        $shift = [
             'code' => $code,
             'label' => $label !== '' ? $label : ('T' . str_pad((string)$code, 2, '0', STR_PAD_LEFT)),
             'line' => (string)($first['line'] ?? $line),
@@ -1079,6 +1082,26 @@ final class Store
             'variants' => $variants,
             'lvDays' => self::normaliseLvDays($lvDays, $existingLvDays),
         ];
+        // Casillas del bloque de domingos: DOM_DOM y DOM_FEST (1/0), igual que
+        // LV_LUN … LV_VIE. Una celda vacía conserva el estado anterior.
+        $existingDomDays = self::domDays($existing);
+        $domDays = [];
+        foreach (['dom_dom' => 'dom', 'dom_fest' => 'fest'] as $key => $day) {
+            $cell = $has($key) ? trim((string)$row[$key]) : '';
+            if ($cell !== '') {
+                if (self::csvBool($cell, false)) {
+                    $domDays[] = $day;
+                }
+            } elseif (in_array($day, $existingDomDays, true)) {
+                $domDays[] = $day;
+            }
+        }
+        if (!$domDays) {
+            $domDays = $existingDomDays;
+        }
+        $shift['domDays'] = $domDays;
+        self::normaliseShiftDomDays($shift);
+        return $shift;
     }
 
     /** @param array<string,mixed> $db */
@@ -1413,6 +1436,7 @@ final class Store
                 self::normaliseLifecycle($shift, $today);
                 // Sin restricción guardada, el turno se presta de lunes a viernes.
                 $shift['lvDays'] = self::lvDays($shift);
+                self::normaliseShiftDomDays($shift);
             }
         }
         unset($shift);
@@ -1748,7 +1772,7 @@ final class Store
         foreach ($holidays as $h) {
             $d = is_array($h) ? (string)($h['date'] ?? '') : (string)$h;
             if ($d === $date) {
-                return 'dom';
+                return 'fest';
             }
         }
         $w = (int)(new DateTimeImmutable($date))->format('N'); // 1..7
@@ -1923,6 +1947,68 @@ final class Store
         return [1, 2, 3, 4, 5];
     }
 
+    /**
+     * Días cubiertos por el bloque «Domingos y festivos»: domingo, festivo o
+     * ambos. En los turnos antiguos, sin domDays guardado, la variante dom
+     * cubría las dos cosas; se mantiene ese comportamiento para no alterar
+     * datos existentes.
+     *
+     * @return list<string>
+     */
+    public static function domDays(array $shift): array
+    {
+        $variants = is_array($shift['variants'] ?? null) ? $shift['variants'] : [];
+        if (array_key_exists('domDays', $shift)) {
+            $days = [];
+            foreach ((array)$shift['domDays'] as $day) {
+                if (in_array($day, ['dom', 'fest'], true) && !in_array($day, $days, true)) {
+                    $days[] = $day;
+                }
+            }
+        } elseif (isset($variants['dom'])) {
+            $days = ['dom', 'fest'];
+        } elseif (isset($variants['fest'])) {
+            $days = ['fest'];
+        } else {
+            $days = [];
+        }
+        if (!$days && (isset($variants['dom']) || isset($variants['fest']))) {
+            $days = ['dom', 'fest'];
+        }
+        $ordered = [];
+        foreach (['dom', 'fest'] as $day) {
+            if (in_array($day, $days, true)) {
+                $ordered[] = $day;
+            }
+        }
+        return $ordered;
+    }
+
+    /**
+     * Aplica las dos casillas de domingo/festivo a las variantes del turno:
+     * una misma variante horaria se duplica en dom y/o fest según estén activas.
+     */
+    public static function normaliseShiftDomDays(array &$shift): void
+    {
+        $variants = is_array($shift['variants'] ?? null) ? $shift['variants'] : [];
+        $days = self::domDays($shift);
+        $base = is_array($variants['dom'] ?? null) ? $variants['dom']
+            : (is_array($variants['fest'] ?? null) ? $variants['fest'] : null);
+        $out = array_intersect_key($variants, array_flip(['lv', 'sab']));
+        if ($base !== null) {
+            if (in_array('dom', $days, true)) {
+                $out['dom'] = $base;
+            }
+            if (in_array('fest', $days, true)) {
+                $out['fest'] = $base;
+            }
+        } else {
+            $days = [];
+        }
+        $shift['variants'] = $out;
+        $shift['domDays'] = $days;
+    }
+
     /** Indica si el turno se presta en la fecha indicada (solo limita laborables). */
     public static function shiftRunsOn(array $shift, string $date, string $kind): bool
     {
@@ -1965,12 +2051,12 @@ final class Store
      * Los turnos archivados (deepInactive) no cuentan; los inactivos sí, porque
      * siguen visibles y pueden aparecer en cuadrantes ya asignados.
      *
-     * @return array{lv:int,sab:int,dom:int}
+     * @return array{lv:int,sab:int,dom:int,fest:int}
      */
     public static function calculateNeeds(array $db): array
     {
         $shifts = $db['shifts'] ?? [];
-        $needs = ['lv' => 0, 'sab' => 0, 'dom' => 0];
+        $needs = ['lv' => 0, 'sab' => 0, 'dom' => 0, 'fest' => 0];
         if (!is_array($shifts)) {
             return $needs;
         }
@@ -1989,7 +2075,7 @@ final class Store
             if (!is_array($variants)) {
                 continue;
             }
-            foreach (['lv', 'sab', 'dom'] as $kind) {
+            foreach (self::DAY_KINDS as $kind) {
                 if (isset($variants[$kind]) && is_array($variants[$kind])) {
                     $needs[$kind]++;
                 }

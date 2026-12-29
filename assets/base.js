@@ -163,12 +163,47 @@
         if (!entity.active && !entity.inactiveFrom) entity.inactiveFrom = todayISO();
         if (entity.active) entity.inactiveFrom = '';
     };
+    /* Un mismo horario para el bloque de domingos, con dos casillas:
+       domingo y/o festivo. En datos antiguos sin domDays, dom cubría ambos. */
+    const domDaysFor = (shift) => {
+        const variants = shift?.variants || {};
+        let days;
+        if (Object.prototype.hasOwnProperty.call(shift || {}, 'domDays')) {
+            days = [...new Set((Array.isArray(shift.domDays) ? shift.domDays : []).filter((d) => d === 'dom' || d === 'fest'))];
+        } else if (variants.dom) {
+            days = ['dom', 'fest'];
+        } else if (variants.fest) {
+            days = ['fest'];
+        } else {
+            days = [];
+        }
+        if (!days.length && (variants.dom || variants.fest)) days = ['dom', 'fest'];
+        return ['dom', 'fest'].filter((d) => days.includes(d));
+    };
+    const normaliseDomDays = (shift) => {
+        if (!shift || typeof shift !== 'object') return;
+        const variants = shift.variants || {};
+        const days = domDaysFor(shift);
+        const base = variants.dom || variants.fest || null;
+        const out = {};
+        for (const k of ['lv', 'sab']) if (variants[k]) out[k] = variants[k];
+        if (base) {
+            if (days.includes('dom')) out.dom = base;
+            if (days.includes('fest')) out.fest = base;
+        } else {
+            days.length = 0;
+        }
+        shift.variants = out;
+        shift.domDays = days;
+    };
+
     const normaliseDb = (db) => {
         if (!db || typeof db !== 'object') return db;
         const groups = groupConfig(db.settings);
         for (const key of ['drivers', 'vehicles', 'shifts']) {
             for (const entity of db[key] || []) normaliseLifecycle(entity);
         }
+        for (const shift of db.shifts || []) normaliseDomDays(shift);
         for (const driver of db.drivers || []) {
             driver.primaryGroup = normaliseGroup(driver.primaryGroup, groups);
             driver.secondaryGroups = normaliseGroups(driver.secondaryGroups, groups);
@@ -188,7 +223,8 @@
         }
         return db;
     };
-    const KIND_LABEL = { lv: 'laborable', sab: 'sábado', dom: 'domingo o festivo' };
+    const KIND_LABEL = { lv: 'laborable', sab: 'sábado', dom: 'domingo', fest: 'festivo' };
+    const DAY_KINDS = ['lv', 'sab', 'dom', 'fest'];
     const ICONS = {
         grid: 'grid', users: 'users', bus: 'bus', clock: 'clock', chart: 'chart',
         plus: 'plus', search: 'search', download: 'download', upload: 'upload', print: 'print',
@@ -280,16 +316,16 @@
 
     function buildIndexes() {
         G.codeIndex.clear();
-        G.codes = { lv: [], sab: [], dom: [] };
+        G.codes = { lv: [], sab: [], dom: [], fest: [] };
         for (const shift of G.S.db.shifts) {
             const code = String(shift.code);
             G.codeIndex.set(code, shift); // Los archivados siguen visibles en meses históricos.
             const usable = !shift.deepInactive && shift.active !== false;
-            for (const kind of ['lv', 'sab', 'dom']) {
+            for (const kind of DAY_KINDS) {
                 if (usable && shift.variants && shift.variants[kind]) G.codes[kind].push(Number(shift.code));
             }
         }
-        for (const kind of ['lv', 'sab', 'dom']) G.codes[kind].sort((a, b) => a - b);
+        for (const kind of DAY_KINDS) G.codes[kind].sort((a, b) => a - b);
         G.lineMap = new Map((G.S.db.lines || []).map((l) => [l.code, l]));
         G.vehicleMap = new Map((G.S.db.vehicles || []).map((v) => [String(v.id), v]));
         G.activeVehicleMap = new Map((G.S.db.vehicles || []).filter((v) => !v.deepInactive && v.active !== false).map((v) => [String(v.id), v]));
@@ -347,7 +383,8 @@
     };
     const holidayFor = (date) => (G.S.db.holidays || []).find((x) => (typeof x === 'string' ? x : x.date) === date) || null;
     const dayKind = (date) => {
-        if (holidayFor(date)) return 'dom';
+        // Los festivos tienen su propia casilla en el bloque de domingos.
+        if (holidayFor(date)) return 'fest';
         const w = weekdayIndex(date);
         if (w === 0) return 'dom';
         if (w === 6) return 'sab';
@@ -776,7 +813,7 @@
         hasDriverRole, isRosterDriver, rosterDrivers, isVisibleEntity, visibleDrivers, visibleVehicles, visibleShifts,
         hasAssignmentsInMonth, monthHasAssignments, monthIsDraft, archivedDriversForMonth, driverTurnLabel, driverPartner, driverPartnerLabel,
         groupConfig, groupPalette: GROUP_PALETTE, normaliseGroup, normaliseGroups, groupLabel, groupColor, groupColorFor, groupAssignMode, groupOptions, groupCheckboxes, groupsLabel, groupsAllow,
-        syncPartnerPrimaryGroups,
+        syncPartnerPrimaryGroups, domDaysFor, normaliseDomDays, DAY_KINDS,
         vehicleById, activeVehicleById, shiftVehicleFor, shiftLineFor, vehicleAssignmentFor, checkAssignment, effectiveVehicleFor,
         absenceFor, maxConsecutive, exceptionDays, exceptionRestMin, minRestMin,
         reducedRestMinMin, maxReducedRests, weeklyRestMin, restMinutesBetween,

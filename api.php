@@ -840,7 +840,7 @@ try {
                 if ((string)($shift['line'] ?? '') === $code) {
                     respond(['ok' => false, 'error' => 'No se puede eliminar: hay turnos que usan esta línea.'], 400);
                 }
-                foreach (['lv', 'sab', 'dom'] as $kind) {
+                foreach (Store::DAY_KINDS as $kind) {
                     $variant = $shift['variants'][$kind] ?? null;
                     if (is_array($variant) && (string)($variant['line'] ?? '') === $code) {
                         respond(['ok' => false, 'error' => 'No se puede eliminar: hay turnos que usan esta línea.'], 400);
@@ -1048,6 +1048,18 @@ try {
                 array_key_exists('lvDays', $data) ? $data['lvDays'] : null,
                 Store::lvDays($existing)
             );
+            // Dos casillas en el bloque «Domingos y festivos»: se guarda qué
+            // días están activos y se duplica el único horario dom en las
+            // variantes dom y/o fest correspondientes. Si se desmarcan ambas,
+            // se conservan los días actuales para no dejar el bloque vacío.
+            $days = array_values(array_unique(array_intersect(
+                (array)($data['domDays'] ?? []), ['dom', 'fest']
+            )));
+            if (!$days && isset($variants['dom'])) {
+                $days = $idx !== null ? Store::domDays($existing) : ['dom', 'fest'];
+            }
+            $shift['domDays'] = $days;
+            Store::normaliseShiftDomDays($shift);
             if ($idx === null) {
                 foreach ($db['shifts'] as $s) {
                     if ((int)$s['code'] === $code) {

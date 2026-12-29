@@ -1133,6 +1133,15 @@ table.data tbody tr.group-row:hover td { background: #eef4f8; }
 .lv-day input:focus-visible + span { outline: 2px solid var(--brand); outline-offset: 2px; }
 .lv-days-edit .field-hint { margin: 7px 0 0; }
 .lv-days-tag { flex: none; font-weight: 700; letter-spacing: .04em; }
+.dom-days-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.dom-days-row b { font-size: 12px; }
+.dom-days-row .field-hint { margin-left: auto; }
+.dom-day { width: auto; }
+.dom-day span { padding: 0 12px; font-weight: 600; }
+.dom-day input:checked + span { background: #be123c; border-color: #be123c; }
+.dom-day:hover span { border-color: #be123c; color: #be123c; }
+.dom-day input:disabled + span { opacity: .5; cursor: not-allowed; }
+.dom-days-tag { flex: none; font-weight: 700; font-size: 11px; letter-spacing: .03em; color: #be123c; background: #ffe4e6; border: 1px solid #fecdd3; padding: 2px 7px; border-radius: 6px; }
 
 /* ---------- Form / modal ------------------------------------------------- */
 

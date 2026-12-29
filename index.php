@@ -148,6 +148,7 @@ $userJson = json_encode($currentUser, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JS
                 <button type="button" class="btn btn-primary btn-sm" id="update-apply">Actualizar</button>
                 <?php endif; ?>
             </div>
+            <button type="button" class="update-check-btn" id="check-update-now" title="Limpiar la caché de comprobación y consultar GitHub ahora">Comprobar actualización</button>
         </div>
     </aside>
 

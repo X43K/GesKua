@@ -13,7 +13,11 @@ declare(strict_types=1);
 final class Update
 {
     private const REPO = 'https://github.com/X43K/GesKua';
-    private const VERSION_URL = 'https://raw.githubusercontent.com/X43K/GesKua/main/version.xk';
+    /** Fuentes del mismo version.xk, de más rápida a más autoritativa. */
+    private const VERSION_URLS = [
+        'https://raw.githubusercontent.com/X43K/GesKua/main/version.xk',
+        'https://api.github.com/repos/X43K/GesKua/contents/version.xk',
+    ];
     private const TREE_URL = 'https://api.github.com/repos/X43K/GesKua/git/trees/main?recursive=1';
     public const CACHE_KEY = 'geskua_update';
 
@@ -25,6 +29,10 @@ final class Update
     }
     /** Una versión recién publicada debe aparecer en menos de un minuto. */
     private const CACHE_TTL = 60;
+    /** Un fallo de red se reintenta antes que un resultado bueno. */
+    private const RETRY_TTL = 15;
+    /** Caché compartida entre sesiones para no saturar GitHub ni repetir lentitudes. */
+    private const SHARED_CACHE_FILE = 'geskua-remote-version.json';
     /** Los estados de progreso se descartan solos pasados 10 minutos. */
     private const PROGRESS_TTL = 600;
     private const MAX_FILE = 3000000;
@@ -70,22 +78,126 @@ final class Update
 
         $context = stream_context_create([
             'http' => [
-                'header' => "User-Agent: GesKua-Updater\r\n",
+                'header' => "User-Agent: GesKua-Updater\r\nAccept: application/vnd.github+json\r\n",
                 'timeout' => $timeout,
                 'ignore_errors' => true,
             ],
         ]);
         $body = @file_get_contents($url, false, $context);
-        return is_string($body) && $body !== '' ? $body : null;
+        $status = 0;
+        foreach ((array)($http_response_header ?? []) as $header) {
+            if (preg_match('/^HTTP\/\S+\s+(\d{3})/', $header, $m) === 1) {
+                $status = (int)$m[1];
+            }
+        }
+        return ($status >= 200 && $status < 300 && is_string($body) && $body !== '') ? $body : null;
     }
 
     /** Añade un sello temporal para no recibir una copia cacheada de GitHub. */
     private static function freshUrl(string $url): string
     {
-        return $url . (str_contains($url, '?') ? '&' : '?') . 't=' . time();
+        return $url . (str_contains($url, '?') ? '&' : '?') . 't=' . time() . mt_rand(100, 999);
     }
 
-    /** Extrae «2.261209.3-b29» de la primera línea de version.xk. */
+    /** Caché compartida de la última versión leída con éxito de GitHub. */
+    private static function sharedCachePath(): string
+    {
+        return sys_get_temp_dir() . '/' . self::SHARED_CACHE_FILE;
+    }
+
+    /** @return array{remote:string,checked:int,attempt:int}|null */
+    private static function readSharedCache(): ?array
+    {
+        $raw = @file_get_contents(self::sharedCachePath());
+        $data = $raw === false ? null : json_decode($raw, true);
+        if (!is_array($data)) {
+            return null;
+        }
+        return [
+            'remote' => is_string($data['remote'] ?? null) ? (string)$data['remote'] : '',
+            'checked' => (int)($data['checked'] ?? 0),
+            'attempt' => (int)($data['attempt'] ?? 0),
+        ];
+    }
+
+    private static function writeSharedCache(string $remote, bool $success): void
+    {
+        $previous = self::readSharedCache();
+        $file = self::sharedCachePath();
+        $data = json_encode([
+            'remote' => $success ? $remote : (string)($previous['remote'] ?? ''),
+            'checked' => $success ? time() : (int)($previous['checked'] ?? 0),
+            'attempt' => time(),
+        ], JSON_UNESCAPED_UNICODE);
+        if ($data !== false) {
+            @file_put_contents($file . '.' . getmypid(), $data);
+            @rename($file . '.' . getmypid(), $file);
+        }
+    }
+
+    /**
+     * Lee version.xk desde GitHub probando varias rutas del mismo archivo.
+     * raw.githubusercontent.com es la más rápida (39 B); si falla o está
+     * bloqueada/cachada, la API de contenidos devuelve el mismo archivo en
+     * base64 sin caché de CDN. Un fallo de red conserve la última versión
+     * conocida para no hacer desaparecer un aviso ya mostrado.
+     *
+     * @return array{version:string,stale:bool,error?:string}
+     */
+    private static function remoteVersion(): array
+    {
+        $shared = self::readSharedCache();
+        if ($shared !== null) {
+            if ($shared['checked'] > time() - self::CACHE_TTL && $shared['remote'] !== '') {
+                return ['version' => $shared['remote'], 'stale' => false];
+            }
+            if ($shared['attempt'] > time() - self::RETRY_TTL) {
+                return $shared['remote'] !== ''
+                    ? ['version' => $shared['remote'], 'stale' => true, 'error' => 'No se pudo comprobar GitHub.']
+                    : ['version' => '', 'stale' => false, 'error' => 'No se pudo comprobar GitHub.'];
+            }
+        }
+
+        foreach (self::VERSION_URLS as $index => $url) {
+            $raw = self::fetch(self::freshUrl($url), $index === 0 ? 5 : 6);
+            if ($raw === null) {
+                continue;
+            }
+            $version = self::parseVersionResponse($raw);
+            if ($version === '') {
+                continue;
+            }
+            self::writeSharedCache($version, true);
+            return ['version' => $version, 'stale' => false];
+        }
+
+        self::writeSharedCache('', false);
+        return $shared !== null && $shared['remote'] !== ''
+            ? ['version' => $shared['remote'], 'stale' => true, 'error' => 'No se pudo comprobar GitHub.']
+            : ['version' => '', 'stale' => false, 'error' => 'No se pudo comprobar GitHub.'];
+    }
+
+    /** Acepta el texto plano de raw o el JSON base64 de la API de GitHub. */
+    private static function parseVersionResponse(string $body): string
+    {
+        if (str_starts_with(ltrim($body), '{')) {
+            $json = json_decode($body, true);
+            $content = is_array($json) ? ($json['content'] ?? null) : null;
+            if (!is_string($content) || ($json['encoding'] ?? '') !== 'base64') {
+                return '';
+            }
+            $decoded = base64_decode(preg_replace('/\s+/', '', $content) ?? '', true);
+            if ($decoded === false) {
+                return '';
+            }
+            $body = $decoded;
+        }
+        $version = self::parseVersionLine($body);
+        // Rechaza páginas de error o HTML devueltos con código 200.
+        return preg_match('/^[0-9][0-9A-Za-z.\-]*(\s+beta)?$/i', $version) === 1 ? $version : '';
+    }
+
+    /** Extrae «2.261209.3-b30» de la primera línea de version.xk. */
     private static function parseVersionLine(string $raw): string
     {
         foreach (preg_split('/\R/', $raw) ?: [] as $line) {
@@ -103,7 +215,7 @@ final class Update
     }
 
     /**
-     * Partes numéricas de la versión. El sufijo de build (-b29) cuenta como
+     * Partes numéricas de la versión. El sufijo de build (-b30) cuenta como
      * cuarta parte: sin él, dos builds de la misma base parecían iguales y el
      * aviso de actualización nunca aparecía. La palabra «beta» se ignora.
      */
@@ -148,6 +260,19 @@ final class Update
     public static function forget(array &$session): void
     {
         unset($session[self::CACHE_KEY]);
+    }
+
+    /** Borra la caché compartida del servidor para forzar una lectura de GitHub. */
+    public static function forgetShared(): void
+    {
+        @unlink(self::sharedCachePath());
+    }
+
+    /** Limpia ambas cachés internas antes de una comprobación forzada. */
+    public static function clearCache(array &$session): void
+    {
+        self::forget($session);
+        self::forgetShared();
     }
 
     /** Ruta del archivo de estado de un trabajo; solo acepta hexadecimal. */
@@ -220,8 +345,9 @@ final class Update
      */
     public static function check(string $localVersion, array &$cache): array
     {
+        $ttl = !empty($cache['failed']) ? self::RETRY_TTL : self::CACHE_TTL;
         if (($cache['local'] ?? '') === $localVersion
-            && (int)($cache['checked'] ?? 0) > time() - self::CACHE_TTL
+            && (int)($cache['checked'] ?? 0) > time() - $ttl
         ) {
             return [
                 'ok' => true,
@@ -233,27 +359,19 @@ final class Update
             ];
         }
 
-        $raw = self::fetch(self::freshUrl(self::VERSION_URL), 4);
-        if ($raw === null) {
-            $result = [
-                'ok' => true, 'available' => false, 'version' => '', 'label' => '',
-                'url' => self::REPO, 'error' => 'No se pudo comprobar GitHub.',
-            ];
-        } else {
-            $remote = self::parseVersionLine($raw);
-            if ($remote === '') {
-                $result = [
-                    'ok' => true, 'available' => false, 'version' => '', 'label' => '',
-                    'url' => self::REPO, 'error' => 'GitHub no publica una versión válida.',
-                ];
-            } else {
-                $result = [
-                    'ok' => true,
-                    'available' => self::isNewer($remote, $localVersion),
-                    'version' => $remote,
-                    'label' => self::label($remote),
-                    'url' => self::REPO,
-                ];
+        $info = self::remoteVersion();
+        $remote = $info['version'];
+        $result = [
+            'ok' => true,
+            'available' => $remote !== '' && self::isNewer($remote, $localVersion),
+            'version' => $remote,
+            'label' => $remote !== '' ? self::label($remote) : '',
+            'url' => self::REPO,
+        ];
+        if (isset($info['error'])) {
+            $result['error'] = $info['error'];
+            if (!empty($info['stale'])) {
+                $result['stale'] = true;
             }
         }
 
@@ -263,6 +381,7 @@ final class Update
             'available' => $result['available'],
             'version' => $result['version'],
             'label' => $result['label'],
+            'failed' => isset($info['error']),
         ];
         return $result;
     }
@@ -280,8 +399,8 @@ final class Update
     {
         self::setProgress($job, 3, 'Comprobando la versión publicada en GitHub…');
         try {
-            $remoteRaw = self::fetch(self::freshUrl(self::VERSION_URL));
-            $remote = $remoteRaw === null ? '' : self::parseVersionLine($remoteRaw);
+            $remoteInfo = self::remoteVersion();
+            $remote = $remoteInfo['version'];
             if ($remote === '') {
                 throw new RuntimeException('No se pudo leer la versión publicada en GitHub.');
             }

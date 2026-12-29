@@ -1121,6 +1121,7 @@
             : payload;
         const res = await fetch('api.php', {
             method: 'POST',
+            cache: 'no-store',
             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
             body: JSON.stringify({ action, ...body }),
             ...(opts.signal ? { signal: opts.signal } : {}),

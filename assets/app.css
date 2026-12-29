@@ -173,6 +173,13 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
     color: #d7e9ee;
 }
 .update-panel[hidden] { display: none; }
+.update-check-btn {
+    border: 0; padding: 2px 0; background: none; color: #7f9ba8;
+    font: inherit; font-size: 10px; text-align: left; cursor: pointer;
+    text-decoration: underline; text-underline-offset: 2px;
+}
+.update-check-btn:hover { color: #99f6e4; }
+.update-check-btn[hidden] { display: none; }
 .update-head { display: flex; align-items: center; gap: 7px; color: #99f6e4; }
 .update-head svg { width: 15px; height: 15px; flex: none; }
 .update-version { margin-top: 6px; font-size: 11px; font-weight: 700; }

@@ -19,6 +19,8 @@ function respond(array $payload, int $status = 200): never
         ob_end_clean();
     }
     http_response_code($status);
+    header('Cache-Control: no-store, no-cache, must-revalidate');
+    header('Pragma: no-cache');
     echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
 }
@@ -355,6 +357,9 @@ try {
         }
 
         case 'checkUpdate': {
+            if (!empty($input['force'])) {
+                Update::clearCache($_SESSION);
+            }
             $local = Version::load(__DIR__ . '/version.xk');
             $cache = Update::cached($_SESSION);
             // Consultar GitHub con la sesión abierta bloquea todas las demás

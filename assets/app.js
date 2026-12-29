@@ -1098,43 +1098,53 @@
     let lastCheckAt = 0;
     let updateTimer = null;
 
-    async function checkUpdates() {
+    async function checkUpdates(force = false) {
         const panel = $('#update-panel');
         if (!panel || checkingUpdate) return;
         // Si el aviso ya está visible no hace falta volver a preguntar.
-        if (!panel.hidden) return;
+        if (!force && !panel.hidden) return;
         // Los eventos de foco/visibilidad pueden dispararse en ráfaga; el
-        // servidor cachea 60 s, así que 25 s aquí no retrasa el aviso.
+        // servidor comparte la caché 60 s y reintenta fallos en 15 s.
         const now = Date.now();
-        if (now - lastCheckAt < 25000) return;
+        if (!force && now - lastCheckAt < 20000) return;
         checkingUpdate = true;
         lastCheckAt = now;
         // Sin límite, una petición colgada dejaría checkingUpdate a true para
-        // siempre y no se volvería a comprobar durante toda la sesión.
+        // siempre y no se volvería a comprobar durante toda la sesión. El plazo
+        // cubre las dos fuentes de version.xk en caso de timeout de la primera.
         const controller = typeof AbortController === 'function' ? new AbortController() : null;
-        const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
         try {
-            const res = await G.api('checkUpdate', {}, controller ? { signal: controller.signal } : {});
-            if (!res.available) return;
-            const label = res.label || (res.version ? `GesKua v.${res.version}` : 'Nueva versión disponible');
-            const version = $('#update-version');
-            if (version) version.textContent = label;
-            const link = $('#update-link');
-            if (link && res.url) link.href = res.url;
-            panel.hidden = false;
+            const res = await G.api('checkUpdate', force ? { force: true } : {}, controller ? { signal: controller.signal } : {});
+            if (res.available) {
+                const label = res.label || (res.version ? `GesKua v.${res.version}` : 'Nueva versión disponible');
+                const version = $('#update-version');
+                if (version) version.textContent = label;
+                const link = $('#update-link');
+                if (link && res.url) link.href = res.url;
+                panel.hidden = false;
+            }
         } catch {
             // Una comprobación fallida (o cortada por timeout) nunca debe
             // impedir el uso de la aplicación ni bloquear la siguiente.
         } finally {
             if (timer) clearTimeout(timer);
             checkingUpdate = false;
+            const btn = $('#check-update-now');
+            if (btn) btn.hidden = !panel.hidden;
         }
     }
 
     /* Una versión recién publicada debe aparecer sin reiniciar la aplicación:
-       se comprueba al arrancar, cada 30 s y al volver a la pestaña. */
+       se comprueba al arrancar, cada 30 s y al volver a la pestaña. El botón
+       del pie limpia la caché interna y fuerza una lectura inmediata. */
     function scheduleUpdateChecks() {
         void checkUpdates();
+        const btn = $('#check-update-now');
+        if (btn && !btn.dataset.bound) {
+            btn.dataset.bound = '1';
+            btn.addEventListener('click', () => { void checkUpdates(true); });
+        }
         if (updateTimer) return;
         updateTimer = setInterval(() => { void checkUpdates(); }, 30000);
         const refresh = () => {

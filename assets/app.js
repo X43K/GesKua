@@ -491,7 +491,7 @@
             ['lv_jue', 'LV_JUE'], ['lv_vie', 'LV_VIE'],
             ['dom_dom', 'DOM_DOM'], ['dom_fest', 'DOM_FEST'],
             ['fest_lun', 'FEST_LUN'], ['fest_mar', 'FEST_MAR'], ['fest_mie', 'FEST_MIE'],
-            ['fest_jue', 'FEST_JUE'], ['fest_vie', 'FEST_VIE'], ['fest_sab', 'FEST_SAB'], ['fest_dom', 'FEST_DOM'],
+            ['fest_jue', 'FEST_JUE'], ['fest_vie', 'FEST_VIE'], ['fest_sab', 'FEST_SAB'],
         ],
         lines: [
             ['code', 'Codigo'], ['name', 'Nombre'], ['color', 'Color'],
@@ -671,7 +671,7 @@
             out.dom_dom = domDays.includes('dom') ? 1 : 0;
             out.dom_fest = domDays.includes('fest') ? 1 : 0;
             const festDays = G.festDaysFor(s);
-            for (const [day, key] of [[1, 'fest_lun'], [2, 'fest_mar'], [3, 'fest_mie'], [4, 'fest_jue'], [5, 'fest_vie'], [6, 'fest_sab'], [7, 'fest_dom']]) {
+            for (const [day, key] of [[1, 'fest_lun'], [2, 'fest_mar'], [3, 'fest_mie'], [4, 'fest_jue'], [5, 'fest_vie'], [6, 'fest_sab']]) {
                 out[key] = festDays.includes(day) ? 1 : 0;
             }
             return out;
@@ -743,7 +743,7 @@
         }
         const label = CSV_LABELS[kind];
         const lvNote = kind === 'shifts'
-            ? ' Las columnas <b>LV_LUN…LV_VIE</b> marcan los días laborables en que se presta cada turno; <b>DOM_DOM</b> / <b>DOM_FEST</b> indican si el horario del bloque de domingos se aplica en domingos y/o festivos, y <b>FEST_LUN…FEST_DOM</b> los días de la semana en que se presta en festivos (<b>1</b> sí, <b>0</b> no); una celda vacía conserva el valor actual.'
+            ? ' Las columnas <b>LV_LUN…LV_VIE</b> marcan los días laborables en que se presta cada turno; <b>DOM_DOM</b> / <b>DOM_FEST</b> indican si el horario del bloque de domingos se aplica en domingos y/o festivos, y <b>FEST_LUN…FEST_SAB</b> los días de la semana en que se presta en festivos (el domingo festivo se controla con <b>DOM_DOM</b>). Un <b>1</b> activa y un <b>0</b> desactiva; una celda vacía conserva el valor actual.'
             : '';
         const intro = kind === 'lines'
             ? `Se revisarán <b>${rows.length}</b> líneas. Se identifican por la columna <b>Codigo</b>: las que ya existen se actualizan y las nuevas se crean. Las líneas que no aparezcan en el archivo se mantienen. Los códigos deben empezar por letra (L, C o P) y solo usar letras y números.`

@@ -7,11 +7,12 @@
     const { S, $, $$, h, icon, fmtNum, fmtPct, fmtHours, pad2, STATUS, KIND_LABEL } = G;
     const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
-    // Días laborables (1 = lunes … 5 = viernes) y festivos (1..7 = lunes..domingo).
+    // Días laborables (1 = lunes … 5 = viernes) y festivos (1..6 = lunes..sábado).
+    // El domingo festivo se controla con la casilla «Domingo», no aquí.
     const LV_SHORT = ['L', 'M', 'X', 'J', 'V'];
     const LV_LONG = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'];
-    const FEST_SHORT = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
-    const FEST_LONG = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+    const FEST_SHORT = ['L', 'M', 'X', 'J', 'V', 'S'];
+    const FEST_LONG = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
     const lvDaysLabel = (shift) => G.lvDaysFor(shift).map((day) => LV_SHORT[day - 1]).join(' · ');
     const lvDaysTitle = (shift) => G.lvDaysFor(shift).map((day) => LV_LONG[day - 1]).join(', ');
     const festDaysLabel = (shift) => G.festDaysFor(shift).map((day) => FEST_SHORT[day - 1]).join(' · ');
@@ -1100,7 +1101,7 @@
             const domTag = domDays.length === 1
                 ? `<span class="dom-days-tag" title="El bloque de domingos solo se aplica a ${domDays[0] === 'dom' ? 'domingos' : 'festivos'}">Solo ${domDays[0] === 'dom' ? 'domingos' : 'festivos'}</span>`
                 : '';
-            const festRestricted = domDays.includes('fest') && G.festDaysFor(s).length < 7;
+            const festRestricted = domDays.includes('fest') && G.festDaysFor(s).length < 6;
             const festTag = festRestricted
                 ? `<span class="tag info dom-fest-days-tag" title="En festivos solo se presta: ${h(festDaysTitle(s))}">Fest ${h(festDaysLabel(s))}</span>`
                 : '';
@@ -1390,9 +1391,9 @@
             <div class="lv-days-edit fest-days-edit" data-fest-days-block>
                 <div class="lv-days-head"><b>Días de la semana en festivos</b><span class="field-hint">Disponible al activar «Festivo»</span></div>
                 <div class="lv-days">
-                    ${[1, 2, 3, 4, 5, 6, 7].map((day) => `<label class="lv-day fest-day" title="${FEST_LONG[day - 1]}"><input type="checkbox" data-festday="${day}" ${festDays.includes(day) ? 'checked' : ''} ${festEditable ? '' : 'disabled'}><span>${FEST_SHORT[day - 1]}</span></label>`).join('')}
+                    ${[1, 2, 3, 4, 5, 6].map((day) => `<label class="lv-day fest-day" title="${FEST_LONG[day - 1]}"><input type="checkbox" data-festday="${day}" ${festDays.includes(day) ? 'checked' : ''} ${festEditable ? '' : 'disabled'}><span>${FEST_SHORT[day - 1]}</span></label>`).join('')}
                 </div>
-                <p class="field-hint">Si un festivo cae en un día desmarcado, este turno no se presta ese día. Si desmarcas todos, se mantienen los días actuales.</p>
+                <p class="field-hint">Solo de lunes a sábado. Si un festivo cae en un día desmarcado, este turno no se presta ese día. El domingo festivo se activa con la casilla «Domingo». Si desmarcas todos, se mantienen los días actuales.</p>
             </div>`;
         const modal = G.openModal({
             title: isNew ? `Nuevo turno T${pad2(code)}` : `Turno T${pad2(s.code)}`,

@@ -196,14 +196,14 @@
         shift.variants = out;
         shift.domDays = days;
     };
-    /* Días de la semana (1 = lunes … 7 = domingo) en que el turno se presta
-       en festivos. Sin restricción guardada, se presta todos los días. */
-    const FEST_DAYS_ALL = [1, 2, 3, 4, 5, 6, 7];
+    /* Días de la semana (1 = lunes … 6 = sábado) en que el turno se presta
+       en festivos. El domingo festivo se controla con la casilla «Domingo». */
+    const FEST_DAYS_ALL = [1, 2, 3, 4, 5, 6];
     const festDaysFor = (shift) => {
         const days = [];
         for (const value of (Array.isArray(shift?.festDays) ? shift.festDays : [])) {
             const day = Number(value);
-            if (day >= 1 && day <= 7 && !days.includes(day)) days.push(day);
+            if (day >= 1 && day <= 6 && !days.includes(day)) days.push(day);
         }
         return days.length ? days.sort((a, b) => a - b) : FEST_DAYS_ALL.slice();
     };
@@ -376,8 +376,12 @@
     };
     const shiftRunsOn = (shift, date, kind) => {
         if (!shift || !date || (kind !== 'lv' && kind !== 'fest')) return true;
+        const dow = isoWeekday(date);
+        // En festivos solo se filtra lun-sáb; el domingo festivo lo controla
+        // la casilla «Domingo» del bloque (domDays), no esta lista.
+        if (kind === 'fest' && dow === 7) return true;
         const days = kind === 'lv' ? lvDaysFor(shift) : festDaysFor(shift);
-        return days.includes(isoWeekday(date));
+        return days.includes(dow);
     };
     const codesFor = (kind, date) => {
         const codes = G.codes[kind] || [];
@@ -398,10 +402,10 @@
     };
     const holidayFor = (date) => (G.S.db.holidays || []).find((x) => (typeof x === 'string' ? x : x.date) === date) || null;
     const dayKind = (date) => {
-        // Los festivos tienen su propia casilla en el bloque de domingos.
-        if (holidayFor(date)) return 'fest';
         const w = weekdayIndex(date);
+        // Los domingos se controlan con la casilla «Domingo» aunque sean festivos.
         if (w === 0) return 'dom';
+        if (holidayFor(date)) return 'fest';
         if (w === 6) return 'sab';
         return 'lv';
     };

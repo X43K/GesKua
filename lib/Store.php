@@ -1072,12 +1072,13 @@ final class Store
         if (!$lvTouched) {
             $lvDays = $existingLvDays;
         }
-        // Días de la semana (1 = lunes … 7 = domingo) en que se presta el
-        // turno cuando la fecha es festiva: FEST_LUN … FEST_DOM.
+        // Días de la semana (1 = lunes … 6 = sábado) en que se presta el
+        // turno cuando la fecha es festiva: FEST_LUN … FEST_SAB. El domingo
+        // festivo se controla con la casilla DOM_DOM / domDays.
         $existingFestDays = self::festDays($existing);
         $festDays = [];
         $festTouched = false;
-        foreach (['fest_lun' => 1, 'fest_mar' => 2, 'fest_mie' => 3, 'fest_jue' => 4, 'fest_vie' => 5, 'fest_sab' => 6, 'fest_dom' => 7] as $key => $day) {
+        foreach (['fest_lun' => 1, 'fest_mar' => 2, 'fest_mie' => 3, 'fest_jue' => 4, 'fest_vie' => 5, 'fest_sab' => 6] as $key => $day) {
             $cell = $has($key) ? trim((string)$row[$key]) : '';
             if ($cell !== '') {
                 $festTouched = true;
@@ -1790,15 +1791,17 @@ final class Store
 
     public static function dayType(string $date, array $holidays): string
     {
+        $w = (int)(new DateTimeImmutable($date))->format('N'); // 1..7
+        // Los domingos se controlan con la casilla «Domingo», incluso si el
+        // calendario los marca como festivos; los festivos aplican a lun-sáb.
+        if ($w === 7) {
+            return 'dom';
+        }
         foreach ($holidays as $h) {
             $d = is_array($h) ? (string)($h['date'] ?? '') : (string)$h;
             if ($d === $date) {
                 return 'fest';
             }
-        }
-        $w = (int)(new DateTimeImmutable($date))->format('N'); // 1..7
-        if ($w === 7) {
-            return 'dom';
         }
         if ($w === 6) {
             return 'sab';
@@ -1971,8 +1974,9 @@ final class Store
     }
 
     /**
-     * Días de la semana (1 = lunes … 7 = domingo) en que el turno se presta
-     * cuando la fecha cae en festivo. Sin restricción guardada, todos.
+     * Días de la semana (1 = lunes … 6 = sábado) en que el turno se presta
+     * cuando la fecha cae en festivo. El domingo se controla con la casilla
+     * «Domingo» del bloque y no se repite aquí.
      *
      * @return list<int>
      */
@@ -1981,23 +1985,23 @@ final class Store
         return self::normaliseFestDays($shift['festDays'] ?? null);
     }
 
-    /** Normaliza una lista de días festivos (1..7) con respaldo opcional. */
+    /** Normaliza una lista de días festivos (1..6, lun-sáb) con respaldo opcional. */
     public static function normaliseFestDays(mixed $value, mixed $fallback = null): array
     {
-        $all = [1, 2, 3, 4, 5, 6, 7];
-        $parse = static function (mixed $raw) use ($all): array {
+        $all = [1, 2, 3, 4, 5, 6];
+        $parse = static function (mixed $raw): array {
             $days = [];
             if (is_array($raw)) {
                 foreach ($raw as $day) {
                     $day = (int)$day;
-                    if ($day >= 1 && $day <= 7) {
+                    if ($day >= 1 && $day <= 6) {
                         $days[$day] = $day;
                     }
                 }
             } elseif (is_string($raw) && trim($raw) !== '') {
                 foreach (preg_split('/[^0-9]+/', $raw) ?: [] as $day) {
                     $day = (int)$day;
-                    if ($day >= 1 && $day <= 7) {
+                    if ($day >= 1 && $day <= 6) {
                         $days[$day] = $day;
                     }
                 }
@@ -2087,6 +2091,11 @@ final class Store
             return true;
         }
         $dow = (int)(new DateTimeImmutable($date))->format('N');
+        // En festivos solo se filtra de lunes a sábado; el domingo festivo lo
+        // controla la casilla «Domingo» del bloque (domDays), no esta lista.
+        if ($kind === 'fest' && $dow === 7) {
+            return true;
+        }
         $days = $kind === 'lv' ? self::lvDays($shift) : self::festDays($shift);
         return in_array($dow, $days, true);
     }

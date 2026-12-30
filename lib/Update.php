@@ -197,7 +197,7 @@ final class Update
         return preg_match('/^[0-9][0-9A-Za-z.\-]*(\s+beta)?$/i', $version) === 1 ? $version : '';
     }
 
-    /** Extrae «2.261209.3-b31» de la primera línea de version.xk. */
+    /** Extrae «2.261209.3-b32» de la primera línea de version.xk. */
     private static function parseVersionLine(string $raw): string
     {
         foreach (preg_split('/\R/', $raw) ?: [] as $line) {
@@ -215,7 +215,7 @@ final class Update
     }
 
     /**
-     * Partes numéricas de la versión. El sufijo de build (-b31) cuenta como
+     * Partes numéricas de la versión. El sufijo de build (-b32) cuenta como
      * cuarta parte: sin él, dos builds de la misma base parecían iguales y el
      * aviso de actualización nunca aparecía. La palabra «beta» se ignora.
      */

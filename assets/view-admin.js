@@ -7,11 +7,15 @@
     const { S, $, $$, h, icon, fmtNum, fmtPct, fmtHours, pad2, STATUS, KIND_LABEL } = G;
     const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
-    // Días laborables de un turno (1 = lunes … 5 = viernes).
+    // Días laborables (1 = lunes … 5 = viernes) y festivos (1..7 = lunes..domingo).
     const LV_SHORT = ['L', 'M', 'X', 'J', 'V'];
     const LV_LONG = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'];
+    const FEST_SHORT = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
+    const FEST_LONG = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
     const lvDaysLabel = (shift) => G.lvDaysFor(shift).map((day) => LV_SHORT[day - 1]).join(' · ');
     const lvDaysTitle = (shift) => G.lvDaysFor(shift).map((day) => LV_LONG[day - 1]).join(', ');
+    const festDaysLabel = (shift) => G.festDaysFor(shift).map((day) => FEST_SHORT[day - 1]).join(' · ');
+    const festDaysTitle = (shift) => G.festDaysFor(shift).map((day) => FEST_LONG[day - 1]).join(', ');
 
     const turnOptions = (selected) => `
         <option value="" ${selected ? '' : 'selected'}>Sin turno</option>
@@ -1096,13 +1100,17 @@
             const domTag = domDays.length === 1
                 ? `<span class="dom-days-tag" title="El bloque de domingos solo se aplica a ${domDays[0] === 'dom' ? 'domingos' : 'festivos'}">Solo ${domDays[0] === 'dom' ? 'domingos' : 'festivos'}</span>`
                 : '';
-            const search = norm(`${s.code} ${s.label} ${s.line} ${s.lineLabel} ${s.vehicle || ''} ${s.variants?.lv?.lineLabel || ''} ${lvDays.map((day) => LV_LONG[day - 1]).join(' ')}`);
+            const festRestricted = domDays.includes('fest') && G.festDaysFor(s).length < 7;
+            const festTag = festRestricted
+                ? `<span class="tag info dom-fest-days-tag" title="En festivos solo se presta: ${h(festDaysTitle(s))}">Fest ${h(festDaysLabel(s))}</span>`
+                : '';
+            const search = norm(`${s.code} ${s.label} ${s.line} ${s.lineLabel} ${s.vehicle || ''} ${s.variants?.lv?.lineLabel || ''} ${lvDays.map((day) => LV_LONG[day - 1]).join(' ')} ${festRestricted ? festDaysTitle(s) : ''}`);
             return heading + `<tr class="row-click" data-shift="${s.code}" data-group="${group}" data-search="${h(search)}" data-line="${h(s.line)}">
                 <td><span class="bus-number" style="min-width:44px;height:28px;font-size:11px">T${pad2(s.code)}</span></td>
                 <td><span class="tag line"><i class="swatch" style="background:${G.lineColor(s.line)}"></i>${h(s.line)}</span><div class="person-meta" style="max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${h(s.lineLabel || '')}">${h(s.lineLabel || '')}</div></td>
                 <td><div class="variant-row">${variantPill('lv', s.variants?.lv)}${lvRestricted ? `<span class="tag info lv-days-tag" title="Laborables: ${h(lvDaysTitle(s))}">${h(lvDaysLabel(s))}</span>` : ''}</div></td>
                 <td><div class="variant-row">${variantPill('sab', s.variants?.sab)}</div></td>
-                <td><div class="variant-row">${variantPill('dom', domVariant)}${domTag}</div></td>
+                <td><div class="variant-row">${variantPill('dom', domVariant)}${domTag}${festTag}</div></td>
                 <td class="num">${s.vehicle ? h(s.vehicle) : '—'}</td>
                 <td class="actions">
                     <button type="button" class="icon-btn" data-edit-shift="${s.code}" title="Editar">${icon('edit')}</button>
@@ -1123,7 +1131,7 @@
 
         return `
         <div class="page-head">
-            <div><h2>Catálogo de turnos</h2><p>Cada turno puede tener horario propio para laborable, sábado y domingos, con casillas independientes para domingo y festivo.</p></div>
+            <div><h2>Catálogo de turnos</h2><p>Cada turno puede tener horario propio para laborable, sábado y domingos, con casillas independientes para domingo y festivo y días de la semana seleccionables en festivos.</p></div>
             <div class="spacer"></div>
             ${excelButtons('shifts', 'turnos')}
             <button type="button" class="btn btn-primary" data-new-shift>${icon('plus')} Añadir turno</button>
@@ -1368,6 +1376,8 @@
         // guardada es fest, no dom, así que se toma cualquiera de las dos.
         const domVariant = s.variants?.dom || s.variants?.fest || null;
         const domBlockOn = !!domVariant && domDays.length > 0;
+        const festDays = G.festDaysFor(s);
+        const festEditable = domBlockOn && domDays.includes('fest');
         const domCheckboxes = `<div class="dom-days-row">
                 <b>Se aplica en</b>
                 <div class="lv-days">
@@ -1376,7 +1386,14 @@
                 </div>
                 <span class="field-hint">Domingos, festivos o ambos</span>
             </div>
-            <p class="field-hint">Si desmarcas las dos casillas, se mantienen los días actuales.</p>`;
+            <p class="field-hint">Si desmarcas las dos casillas, se mantienen los días actuales.</p>
+            <div class="lv-days-edit fest-days-edit" data-fest-days-block>
+                <div class="lv-days-head"><b>Días de la semana en festivos</b><span class="field-hint">Disponible al activar «Festivo»</span></div>
+                <div class="lv-days">
+                    ${[1, 2, 3, 4, 5, 6, 7].map((day) => `<label class="lv-day fest-day" title="${FEST_LONG[day - 1]}"><input type="checkbox" data-festday="${day}" ${festDays.includes(day) ? 'checked' : ''} ${festEditable ? '' : 'disabled'}><span>${FEST_SHORT[day - 1]}</span></label>`).join('')}
+                </div>
+                <p class="field-hint">Si un festivo cae en un día desmarcado, este turno no se presta ese día. Si desmarcas todos, se mantienen los días actuales.</p>
+            </div>`;
         const modal = G.openModal({
             title: isNew ? `Nuevo turno T${pad2(code)}` : `Turno T${pad2(s.code)}`,
             subtitle: 'Define las variantes horarias que se usarán en el cuadrante',
@@ -1402,6 +1419,12 @@
                 <span class="spacer"></span><button type="button" class="btn" data-cancel>Cancelar</button>
                 <button type="button" class="btn btn-primary" data-save>Guardar</button>`,
             onMount: (card, close) => {
+                const syncDomDayInputs = (fieldset) => {
+                    const on = !!fieldset.querySelector('[data-en="dom"]')?.checked;
+                    const festOn = on && !!fieldset.querySelector('[data-domday="fest"]')?.checked;
+                    $$('[data-domday]', fieldset).forEach((c) => { c.disabled = !on; });
+                    $$('[data-festday]', fieldset).forEach((c) => { c.disabled = !festOn; });
+                };
                 $$('[data-en]', card).forEach((en) => {
                     en.addEventListener('change', () => {
                         const kind = en.dataset.en;
@@ -1409,15 +1432,19 @@
                         $$('input, select', fieldset).forEach((input) => {
                             if (input !== en) input.disabled = !en.checked;
                         });
-                        // Al encender el bloque sin ninguna casilla marcada,
-                        // activa domingo y festivo para evitar un estado vacío.
-                        if (en.checked && kind === 'dom') {
+                        if (kind === 'dom') {
+                            // Al encender el bloque sin ninguna casilla marcada,
+                            // activa domingo y festivo para evitar un estado vacío.
                             const domChecks = $$('[data-domday]', fieldset);
-                            if (domChecks.length && !domChecks.some((c) => c.checked)) {
+                            if (en.checked && domChecks.length && !domChecks.some((c) => c.checked)) {
                                 domChecks.forEach((c) => { c.checked = true; });
                             }
+                            syncDomDayInputs(fieldset);
                         }
                     });
+                });
+                $$('[data-domday="fest"]', card).forEach((box) => {
+                    box.addEventListener('change', () => syncDomDayInputs(box.closest('.variant-edit')));
                 });
                 card.querySelector('[data-save]').addEventListener('click', async () => {
                     const newCode = Number(card.querySelector('#shift-code').value);
@@ -1439,8 +1466,9 @@
                     try {
                         const selectedLvDays = $$('[data-lvday]:checked', card).map((el) => Number(el.dataset.lvday));
                         const selectedDomDays = $$('[data-domday]:checked', card).map((el) => el.dataset.domday);
+                        const selectedFestDays = $$('[data-festday]:checked', card).map((el) => Number(el.dataset.festday));
                         const res = await G.api('saveShift', {
-                            shift: { code: newCode, label: card.querySelector('#shift-label').value.trim() || `T${pad2(newCode)}`, variants, lvDays: selectedLvDays, domDays: selectedDomDays },
+                            shift: { code: newCode, label: card.querySelector('#shift-label').value.trim() || `T${pad2(newCode)}`, variants, lvDays: selectedLvDays, domDays: selectedDomDays, festDays: selectedFestDays },
                             originalCode: isNew ? 0 : s.code,
                         });
                         S.db = res.db;

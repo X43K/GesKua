@@ -1064,6 +1064,12 @@ try {
                 $days = $idx !== null ? Store::domDays($existing) : ['dom', 'fest'];
             }
             $shift['domDays'] = $days;
+            // Días de la semana (1 = lunes … 7 = domingo) en que se presta el
+            // turno en festivos. Si no llegan, conserva los guardados.
+            $shift['festDays'] = Store::normaliseFestDays(
+                array_key_exists('festDays', $data) ? $data['festDays'] : null,
+                Store::festDays($existing)
+            );
             Store::normaliseShiftDomDays($shift);
             if ($idx === null) {
                 foreach ($db['shifts'] as $s) {

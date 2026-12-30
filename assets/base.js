@@ -196,6 +196,17 @@
         shift.variants = out;
         shift.domDays = days;
     };
+    /* Días de la semana (1 = lunes … 7 = domingo) en que el turno se presta
+       en festivos. Sin restricción guardada, se presta todos los días. */
+    const FEST_DAYS_ALL = [1, 2, 3, 4, 5, 6, 7];
+    const festDaysFor = (shift) => {
+        const days = [];
+        for (const value of (Array.isArray(shift?.festDays) ? shift.festDays : [])) {
+            const day = Number(value);
+            if (day >= 1 && day <= 7 && !days.includes(day)) days.push(day);
+        }
+        return days.length ? days.sort((a, b) => a - b) : FEST_DAYS_ALL.slice();
+    };
 
     const normaliseDb = (db) => {
         if (!db || typeof db !== 'object') return db;
@@ -203,7 +214,10 @@
         for (const key of ['drivers', 'vehicles', 'shifts']) {
             for (const entity of db[key] || []) normaliseLifecycle(entity);
         }
-        for (const shift of db.shifts || []) normaliseDomDays(shift);
+        for (const shift of db.shifts || []) {
+            normaliseDomDays(shift);
+            shift.festDays = festDaysFor(shift);
+        }
         for (const driver of db.drivers || []) {
             driver.primaryGroup = normaliseGroup(driver.primaryGroup, groups);
             driver.secondaryGroups = normaliseGroups(driver.secondaryGroups, groups);
@@ -361,13 +375,14 @@
         return days.sort((a, b) => a - b);
     };
     const shiftRunsOn = (shift, date, kind) => {
-        if (!shift || !date || kind !== 'lv') return true;
-        return lvDaysFor(shift).includes(isoWeekday(date));
+        if (!shift || !date || (kind !== 'lv' && kind !== 'fest')) return true;
+        const days = kind === 'lv' ? lvDaysFor(shift) : festDaysFor(shift);
+        return days.includes(isoWeekday(date));
     };
     const codesFor = (kind, date) => {
         const codes = G.codes[kind] || [];
-        // En laborables solo se ofrecen los turnos que se prestan ese día.
-        if (!date || kind !== 'lv') return codes;
+        // En laborables y festivos solo se ofrecen los turnos de ese día.
+        if (!date || (kind !== 'lv' && kind !== 'fest')) return codes;
         return codes.filter((code) => shiftRunsOn(shiftFor(code), date, kind));
     };
     const lineFor = (code) => G.lineMap.get(String(code || 'REF')) || null;
@@ -391,7 +406,7 @@
         return 'lv';
     };
     const needFor = (kind, date) => {
-        if (date && kind === 'lv') return codesFor(kind, date).length;
+        if (date && (kind === 'lv' || kind === 'fest')) return codesFor(kind, date).length;
         return Number(G.S.db.needs?.[kind] || 0);
     };
     const vehicleSubtype = (id) => G.vehicleSubtypeMap?.get(String(id)) || null;
@@ -813,7 +828,7 @@
         hasDriverRole, isRosterDriver, rosterDrivers, isVisibleEntity, visibleDrivers, visibleVehicles, visibleShifts,
         hasAssignmentsInMonth, monthHasAssignments, monthIsDraft, archivedDriversForMonth, driverTurnLabel, driverPartner, driverPartnerLabel,
         groupConfig, groupPalette: GROUP_PALETTE, normaliseGroup, normaliseGroups, groupLabel, groupColor, groupColorFor, groupAssignMode, groupOptions, groupCheckboxes, groupsLabel, groupsAllow,
-        syncPartnerPrimaryGroups, domDaysFor, normaliseDomDays, DAY_KINDS,
+        syncPartnerPrimaryGroups, domDaysFor, normaliseDomDays, festDaysFor, DAY_KINDS,
         vehicleById, activeVehicleById, shiftVehicleFor, shiftLineFor, vehicleAssignmentFor, checkAssignment, effectiveVehicleFor,
         absenceFor, maxConsecutive, exceptionDays, exceptionRestMin, minRestMin,
         reducedRestMinMin, maxReducedRests, weeklyRestMin, restMinutesBetween,

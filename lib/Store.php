@@ -1072,6 +1072,25 @@ final class Store
         if (!$lvTouched) {
             $lvDays = $existingLvDays;
         }
+        // Días de la semana (1 = lunes … 7 = domingo) en que se presta el
+        // turno cuando la fecha es festiva: FEST_LUN … FEST_DOM.
+        $existingFestDays = self::festDays($existing);
+        $festDays = [];
+        $festTouched = false;
+        foreach (['fest_lun' => 1, 'fest_mar' => 2, 'fest_mie' => 3, 'fest_jue' => 4, 'fest_vie' => 5, 'fest_sab' => 6, 'fest_dom' => 7] as $key => $day) {
+            $cell = $has($key) ? trim((string)$row[$key]) : '';
+            if ($cell !== '') {
+                $festTouched = true;
+                if (self::csvBool($cell, false)) {
+                    $festDays[] = $day;
+                }
+            } elseif (in_array($day, $existingFestDays, true)) {
+                $festDays[] = $day;
+            }
+        }
+        if (!$festTouched) {
+            $festDays = $existingFestDays;
+        }
         $first = $variants['lv'] ?? reset($variants);
         $shift = [
             'code' => $code,
@@ -1081,6 +1100,7 @@ final class Store
             'vehicle' => $first['vehicle'] ?? ($vehicle !== '' ? $vehicle : null),
             'variants' => $variants,
             'lvDays' => self::normaliseLvDays($lvDays, $existingLvDays),
+            'festDays' => self::normaliseFestDays($festDays, $existingFestDays),
         ];
         // Casillas del bloque de domingos: DOM_DOM y DOM_FEST (1/0), igual que
         // LV_LUN … LV_VIE. Una celda vacía conserva el estado anterior.
@@ -1436,6 +1456,7 @@ final class Store
                 self::normaliseLifecycle($shift, $today);
                 // Sin restricción guardada, el turno se presta de lunes a viernes.
                 $shift['lvDays'] = self::lvDays($shift);
+                $shift['festDays'] = self::festDays($shift);
                 self::normaliseShiftDomDays($shift);
             }
         }
@@ -1831,7 +1852,9 @@ final class Store
             $kind = self::dayType($date, $holidays);
             // En laborables la necesidad depende del día: un turno que solo se
             // presta miércoles, jueves y viernes no cuenta lunes ni martes.
-            $need = $kind === 'lv'
+            // En laborables y festivos la necesidad depende del día de la semana:
+            // cada turno puede restringirse a ciertos días de cada bloque.
+            $need = in_array($kind, ['lv', 'fest'], true)
                 ? count(self::validCodes($shifts, $kind, $date))
                 : (int)($needs[$kind] ?? 0);
             $assigned = $byDate[$date] ?? [];
@@ -1948,6 +1971,54 @@ final class Store
     }
 
     /**
+     * Días de la semana (1 = lunes … 7 = domingo) en que el turno se presta
+     * cuando la fecha cae en festivo. Sin restricción guardada, todos.
+     *
+     * @return list<int>
+     */
+    public static function festDays(array $shift): array
+    {
+        return self::normaliseFestDays($shift['festDays'] ?? null);
+    }
+
+    /** Normaliza una lista de días festivos (1..7) con respaldo opcional. */
+    public static function normaliseFestDays(mixed $value, mixed $fallback = null): array
+    {
+        $all = [1, 2, 3, 4, 5, 6, 7];
+        $parse = static function (mixed $raw) use ($all): array {
+            $days = [];
+            if (is_array($raw)) {
+                foreach ($raw as $day) {
+                    $day = (int)$day;
+                    if ($day >= 1 && $day <= 7) {
+                        $days[$day] = $day;
+                    }
+                }
+            } elseif (is_string($raw) && trim($raw) !== '') {
+                foreach (preg_split('/[^0-9]+/', $raw) ?: [] as $day) {
+                    $day = (int)$day;
+                    if ($day >= 1 && $day <= 7) {
+                        $days[$day] = $day;
+                    }
+                }
+            }
+            ksort($days);
+            return array_values($days);
+        };
+        $days = $parse($value);
+        if ($days) {
+            return $days;
+        }
+        if ($fallback !== null) {
+            $fallbackDays = $parse($fallback);
+            if ($fallbackDays) {
+                return $fallbackDays;
+            }
+        }
+        return $all;
+    }
+
+    /**
      * Días cubiertos por el bloque «Domingos y festivos»: domingo, festivo o
      * ambos. En los turnos antiguos, sin domDays guardado, la variante dom
      * cubría las dos cosas; se mantiene ese comportamiento para no alterar
@@ -2009,14 +2080,15 @@ final class Store
         $shift['domDays'] = $days;
     }
 
-    /** Indica si el turno se presta en la fecha indicada (solo limita laborables). */
+    /** Indica si el turno se presta en la fecha indicada (limita laborables y festivos). */
     public static function shiftRunsOn(array $shift, string $date, string $kind): bool
     {
-        if ($kind !== 'lv') {
+        if ($kind !== 'lv' && $kind !== 'fest') {
             return true;
         }
         $dow = (int)(new DateTimeImmutable($date))->format('N');
-        return in_array($dow, self::lvDays($shift), true);
+        $days = $kind === 'lv' ? self::lvDays($shift) : self::festDays($shift);
+        return in_array($dow, $days, true);
     }
 
     /** @return list<int> códigos válidos para el tipo de día y la fecha */
@@ -3599,7 +3671,7 @@ final class Store
             $remainingDays = count($days) - $dayIdx;
             $kind = self::dayType($date, $holidays);
             $codes = self::validCodes($shifts, $kind, $date);
-            $need = $kind === 'lv' ? count($codes) : max(0, (int)($needs[$kind] ?? 0));
+            $need = in_array($kind, ['lv', 'fest'], true) ? count($codes) : max(0, (int)($needs[$kind] ?? 0));
             if ($kind === 'lv') {
                 $pref = array_values(array_filter($codes, static fn($c) => ($byCode[$c]['line'] ?? 'REF') !== 'REF'));
                 $rest = array_values(array_filter($codes, static fn($c) => ($byCode[$c]['line'] ?? 'REF') === 'REF'));
@@ -4512,7 +4584,7 @@ final class Store
         foreach ($days as $date) {
             $kind = self::dayType($date, $holidays);
             $codes = self::validCodes($shifts, $kind, $date);
-            $need = $kind === 'lv' ? count($codes) : max(0, (int)($needs[$kind] ?? 0));
+            $need = in_array($kind, ['lv', 'fest'], true) ? count($codes) : max(0, (int)($needs[$kind] ?? 0));
             if ($kind === 'lv') {
                 $pref = array_values(array_filter($codes, static fn($c) => ($byCode[$c]['line'] ?? 'REF') !== 'REF'));
                 $rest = array_values(array_filter($codes, static fn($c) => ($byCode[$c]['line'] ?? 'REF') === 'REF'));
@@ -4907,7 +4979,7 @@ final class Store
         foreach ($days as $date) {
             $kind = self::dayType($date, $holidays);
             $codes = self::validCodes($shifts, $kind, $date);
-            $need = $kind === 'lv' ? count($codes) : max(0, (int)($needs[$kind] ?? 0));
+            $need = in_array($kind, ['lv', 'fest'], true) ? count($codes) : max(0, (int)($needs[$kind] ?? 0));
             if ($kind === 'lv') {
                 $pref = array_values(array_filter($codes, static fn($c) => ($byCode[$c]['line'] ?? 'REF') !== 'REF'));
                 $rest = array_values(array_filter($codes, static fn($c) => ($byCode[$c]['line'] ?? 'REF') === 'REF'));
